@@ -3,6 +3,8 @@
    Controlled by App (value = {h1:'#..', strong:'#..', ...}).
    Empty/absent key = use the theme default.
    ============================================================ */
+import React from "react";
+import { Icon } from "./icons.jsx";
 
 const MD_STYLE_ROWS = [
   { key: "h1", label: "Heading 1", sample: "H1" },
@@ -14,13 +16,13 @@ const MD_STYLE_ROWS = [
   { key: "link", label: "Links", sample: "Aa" },
   { key: "code", label: "Inline code", sample: "</>" },
 ];
-const MD_STYLE_DEFAULTS = {
+export const MD_STYLE_DEFAULTS = {
   h1: "#1C1E1B", h2: "#1C1E1B", h3: "#1C1E1B", h4: "#1C1E1B",
   strong: "#1C1E1B", em: "#1C1E1B", link: "#234A3F", code: "#1C1E1B",
 };
 const MD_SWATCHES = ["", "#1C1E1B", "#356859", "#2563EB", "#B0593F", "#6D5BA6", "#B8863A", "#0E7C86"];
 
-function MarkdownStyleMenu({ value, onSet, onResetAll, onClose }) {
+export function MarkdownStyleMenu({ value, onSet, onResetAll, onClose }) {
   const dirty = Object.keys(value || {}).length > 0;
   return (
     <>
@@ -64,5 +66,3 @@ function MarkdownStyleMenu({ value, onSet, onResetAll, onClose }) {
     </>
   );
 }
-
-Object.assign(window, { MarkdownStyleMenu, MD_STYLE_DEFAULTS });

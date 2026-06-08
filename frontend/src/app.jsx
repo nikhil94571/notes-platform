@@ -1,8 +1,16 @@
 /* ============================================================
    APP — composes the three coexisting, resizable surfaces.
-   Vault = list of FILES; each file's CLOs are nav children.
+   Vault = list of FILES (from the backend); each file's sections
+   are nav children. The backend at /api/* is the source of truth.
    ============================================================ */
-const { useMemo } = React;
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { Icon } from "./icons.jsx";
+import { TooltipLayer, NavTree } from "./ui.jsx";
+import { MarkdownStyleMenu } from "./styling.jsx";
+import { NotesReader, ChatPanel, SourcePanel } from "./panels.jsx";
+import { ImportModal } from "./vault.jsx";
+import { getVault, ingest as ingestApi, removeFile as removeFileApi } from "./api.js";
+import { mapVault, mapVaultFile } from "./vmodel.js";
 
 function useIsMobile() {
   const [m, setM] = useState(() => window.matchMedia("(max-width: 1080px)").matches);
@@ -39,11 +47,14 @@ function Resizer({ onStart, onDrag, ariaLabel }) {
   );
 }
 
-function App() {
+export function App() {
   const isMobile = useIsMobile();
 
-  // ---- vault (files) ----
-  const [vault, setVault] = useState(() => SEED_FILES.map(f => buildFile({ ...f, seed: true })));
+  // ---- vault (files) — loaded from the backend ----
+  const [vault, setVault] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
+
   const filesById = useMemo(() => Object.fromEntries(vault.map(f => [f.id, f])), [vault]);
   const closIndex = useMemo(() => {
     const m = {};
@@ -53,12 +64,34 @@ function App() {
   const getClo = useCallback((id) => closIndex[id], [closIndex]);
 
   // ---- active position ----
-  const [activeFileId, setActiveFileId] = useState("f_modular");
-  const [activeCloId, setActiveCloId] = useState("clo17");
+  const [activeFileId, setActiveFileId] = useState(null);
+  const [activeCloId, setActiveCloId] = useState(null);
   const [scrollTick, setScrollTick] = useState(0);
   const activeFile = filesById[activeFileId] || vault[0];
 
+  // load the vault on mount
   useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const files = await getVault();
+        if (!alive) return;
+        const mapped = mapVault(files);
+        setVault(mapped);
+        const first = mapped[0] && mapped[0].clos[0];
+        if (first) { setActiveFileId(mapped[0].id); setActiveCloId(first.id); }
+      } catch (e) {
+        if (alive) setLoadError(e.message || "Could not reach the backend.");
+      } finally {
+        if (alive) setLoading(false);
+      }
+    })();
+    return () => { alive = false; };
+  }, []);
+
+  // keep active selection valid as the vault changes
+  useEffect(() => {
+    if (vault.length === 0) return;
     if (!closIndex[activeCloId]) {
       const first = vault[0] && vault[0].clos[0];
       if (first) { setActiveFileId(vault[0].id); setActiveCloId(first.id); }
@@ -73,8 +106,9 @@ function App() {
   const [query, setQuery] = useState("");
 
   const [sourceOpen, setSourceOpen] = useState(false);
-  const [activeCite, setActiveCite] = useState(null);
-  const [selectedCiteId, setSelectedCiteId] = useState(null);
+  const [activeCite, setActiveCite] = useState(null);     // note cite for SourcePanel
+  const [inferCite, setInferCite] = useState(null);       // ungrounded cite for SourcePanel
+  const [selectedKey, setSelectedKey] = useState(null);   // which chip is selected
 
   const [vaultOpen, setVaultOpen] = useState(false);
   const [styleOpen, setStyleOpen] = useState(false);
@@ -108,26 +142,55 @@ function App() {
   }
   function onActiveClo(id) { setActiveCloId(id); }
 
-  function openCite(cite, el, cid) {
-    if (cite.kind !== "note") { setActiveCite(null); setSelectedCiteId(cid); setSourceOpen(true); return; }
-    setActiveCite(cite);
-    setSelectedCiteId(cid);
+  // Called from a chat citation chip. `desc` is:
+  //   note: { kind:"note", citation, siblings:[Citation], key }
+  //   ung:  { kind:"inference"|"gk", key }
+  function openCite(desc, el) {
+    setSelectedKey(desc.key);
+    if (desc.kind !== "note") {
+      setActiveCite(null);
+      setInferCite({ kind: desc.kind });
+      setSourceOpen(true);
+      return;
+    }
+    // Multi-span nav: every citation on the SAME sentence pointing at the
+    // SAME section becomes a navigable highlighted span.
+    const same = (desc.siblings || [desc.citation]).filter(c => c.sectionId === desc.citation.sectionId);
+    const quotes = same.length ? same : [desc.citation];
+    setInferCite(null);
+    setActiveCite({
+      kind: "note",
+      sectionId: desc.citation.sectionId,
+      label: desc.citation.label,
+      quotes,
+    });
     setSourceOpen(true);
     if (!isMobile && window.innerWidth < 1380 && navOpen) setNavOpen(false);
   }
-  function closeSource() { setSourceOpen(false); setActiveCite(null); setSelectedCiteId(null); }
+  function closeSource() { setSourceOpen(false); setActiveCite(null); setInferCite(null); setSelectedKey(null); }
   function openInReader(cloId) { selectClo(cloId); if (isMobile) setSourceOpen(false); }
 
   function toggleReader() { setReaderOpen(v => { const n = !v; if (!n && !chatOpen) setChatOpen(true); return n; }); }
   function toggleChat() { setChatOpen(v => { const n = !v; if (!n && !readerOpen) setReaderOpen(true); return n; }); }
   function collapseReader() { setReaderOpen(false); setChatOpen(true); }
 
-  function addToVault(files) {
-    setVault(v => [...v, ...files]);
-    const firstNew = files[0] && files[0].clos[0];
-    if (firstNew) { setActiveFileId(files[0].id); setActiveCloId(firstNew.id); setReaderOpen(true); setScrollTick(t => t + 1); }
+  // ---- vault mutations (backend is source of truth) ----
+  async function addToVault(inputs) {
+    const returned = await ingestApi(inputs); // VaultFile[]
+    const mapped = returned.map(mapVaultFile);
+    setVault(v => {
+      // replace any existing files with the same id, then append the rest
+      const ids = new Set(mapped.map(f => f.id));
+      const kept = v.filter(f => !ids.has(f.id));
+      return [...kept, ...mapped];
+    });
+    const firstNew = mapped[0] && mapped[0].clos[0];
+    if (firstNew) { setActiveFileId(mapped[0].id); setActiveCloId(firstNew.id); setReaderOpen(true); setScrollTick(t => t + 1); }
   }
-  function removeFromVault(fileId) { setVault(v => v.filter(f => f.id !== fileId)); }
+  async function removeFromVault(fileId) {
+    await removeFileApi(fileId);
+    setVault(v => v.filter(f => f.id !== fileId));
+  }
 
   // ---- layout ----
   const showReader = isMobile ? true : readerOpen;
@@ -161,7 +224,7 @@ function App() {
           <div className="brand-mark">UN</div>
           <div style={{ display: "flex", flexDirection: "column", lineHeight: 1.15 }}>
             <span className="brand-name">Uni&nbsp;Notes</span>
-            <span className="brand-sub">Vision &amp; Cognition</span>
+            <span className="brand-sub">Cited Study</span>
           </div>
         </div>
 
@@ -199,7 +262,11 @@ function App() {
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search notes or CLO…" aria-label="Search notes" />
           </div>
           <div className="panel-body">
-            <NavTree files={vault} currentCloId={activeCloId} onSelectClo={selectClo} query={query} />
+            {loading
+              ? <div className="nav-empty"><span className="spin" /> Loading your vault…</div>
+              : loadError
+                ? <div className="nav-empty">Couldn’t load your vault: {loadError}</div>
+                : <NavTree files={vault} currentCloId={activeCloId} onSelectClo={selectClo} query={query} />}
           </div>
         </nav>
         {showNavResizer && (
@@ -223,7 +290,7 @@ function App() {
 
         {/* CHAT */}
         {showChat && (
-          <ChatPanel onOpenCite={openCite} selectedCiteId={selectedCiteId}
+          <ChatPanel onOpenCite={openCite} selectedKey={selectedKey}
             onClose={toggleChat} hasSource={showSource && !isMobile} style={chatStyle} />
         )}
         {showSourceResizer && (
@@ -234,8 +301,7 @@ function App() {
 
         {/* SOURCE */}
         {showSource && (
-          <SourcePanel cite={activeCite}
-            inferCite={!activeCite && selectedCiteId ? CITES[selectedCiteId] : null}
+          <SourcePanel cite={activeCite} inferCite={inferCite}
             getClo={getClo} onClose={closeSource} onOpenInReader={openInReader}
             mobileSheet={isMobile} style={sourceStyle} />
         )}
@@ -260,5 +326,3 @@ function App() {
     </div>
   );
 }
-
-ReactDOM.createRoot(document.getElementById("root")).render(<App />);

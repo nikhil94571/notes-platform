@@ -1,0 +1,122 @@
+/* ============================================================
+   API SERVER — Express HTTP layer over the ingest/retrieve/answer
+   pipeline. Implements the contract in types.ts that the frontend
+   consumes. Vault persists to ./data/vault.json.
+   ============================================================ */
+
+import express from "express";
+import cors from "cors";
+import { join } from "node:path";
+import { loadConfig } from "../config.js";
+import { VaultStore } from "../vault-store.js";
+import { buildFile, previewSplit } from "../ingest/chunker.js";
+import { retrieve } from "../retrieve/retriever.js";
+import { createAnswerProvider } from "../answer/engine.js";
+import type {
+  IngestRequest,
+  IngestResponse,
+  PreviewRequest,
+  PreviewResponse,
+  VaultResponse,
+  ChatRequest,
+  ChatResponse,
+  AnswerMode,
+} from "../types.js";
+
+const cfg = loadConfig();
+const store = new VaultStore(join(process.cwd(), "data", "vault.json"));
+const provider = createAnswerProvider({
+  provider: cfg.provider,
+  apiKey: cfg.anthropicApiKey,
+  model: cfg.model,
+});
+
+const app = express();
+app.use(cors());
+app.use(express.json({ limit: "8mb" }));
+
+// Small async wrapper so thrown errors become 500s instead of crashing.
+const wrap =
+  (fn: (req: express.Request, res: express.Response) => unknown) =>
+  (req: express.Request, res: express.Response) =>
+    Promise.resolve(fn(req, res)).catch((e) => {
+      console.error(e);
+      res.status(500).json({ error: e instanceof Error ? e.message : "Internal error" });
+    });
+
+app.get("/api/health", (_req, res) => {
+  res.json({ ok: true, provider: provider.name, model: cfg.model, files: store.list().length });
+});
+
+// Preview how a single file would split (drives the import "detect & adjust" UI).
+app.post(
+  "/api/preview",
+  wrap((req, res) => {
+    const body = req.body as PreviewRequest;
+    if (typeof body?.content !== "string") return res.status(400).json({ error: "content required" });
+    const out: PreviewResponse = previewSplit(body.content, body.level);
+    res.json(out);
+  }),
+);
+
+// Ingest one or more markdown files into the vault.
+app.post(
+  "/api/ingest",
+  wrap((req, res) => {
+    const body = req.body as IngestRequest;
+    if (!Array.isArray(body?.files) || body.files.length === 0)
+      return res.status(400).json({ error: "files[] required" });
+    const built = body.files.map((f) =>
+      buildFile({
+        name: f.name || "Untitled note",
+        week: f.week ?? null,
+        md: f.content || "",
+        level: f.level,
+      }),
+    );
+    store.add(built);
+    const out: IngestResponse = { files: built };
+    res.json(out);
+  }),
+);
+
+// List the whole vault.
+app.get(
+  "/api/vault",
+  wrap((_req, res) => {
+    const out: VaultResponse = { files: store.list() };
+    res.json(out);
+  }),
+);
+
+// Remove a file from the vault.
+app.delete(
+  "/api/vault/:id",
+  wrap((req, res) => {
+    const ok = store.remove(req.params.id ?? "");
+    res.json({ removed: ok });
+  }),
+);
+
+// The core: retrieve relevant sections + answer with citations.
+app.post(
+  "/api/chat",
+  wrap(async (req, res) => {
+    const body = req.body as ChatRequest;
+    if (typeof body?.question !== "string" || !body.question.trim())
+      return res.status(400).json({ error: "question required" });
+
+    const files = store.resolve(body.fileIds);
+    if (files.length === 0) return res.status(400).json({ error: "vault is empty — ingest notes first" });
+
+    const mode: AnswerMode = body.mode === "notesOnly" ? "notesOnly" : "full";
+    const retrieved = retrieve(body.question, files, { topK: cfg.retrieveTopK });
+    const result: ChatResponse = await provider.answer({ question: body.question, retrieved, mode });
+    res.json(result);
+  }),
+);
+
+app.listen(cfg.port, () => {
+  console.log(`notes-platform backend on http://localhost:${cfg.port}`);
+  console.log(`  provider=${provider.name} model=${cfg.model} vault=${store.list().length} files`);
+});

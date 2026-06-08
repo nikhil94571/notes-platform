@@ -11,3 +11,7 @@ node_modules/
 dist/
 .env
 .env.local
+
+# Runtime data (generated vault) + E2E screenshots
+backend/data/
+frontend/e2e/shots/

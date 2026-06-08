@@ -1,9 +1,15 @@
 /* ============================================================
    PANELS — NotesReader (markdown viewer) · ChatPanel · SourcePanel
    ============================================================ */
+import React, { useState, useEffect, useRef, useCallback, useLayoutEffect } from "react";
+import { Icon } from "./icons.jsx";
+import { Markdown, renderInline } from "./md.jsx";
+import { Chip, ConfidenceBadge, ConfidenceDetail, Switch } from "./ui.jsx";
+import { ungroundedExplainer } from "./data.jsx";
+import { chat as chatApi } from "./api.js";
 
 // ---------------- NotesReader (renders an entire FILE) ----------------
-function NotesReader({ file, activeCloId, scrollTick, onActiveClo, editing, onToggleEdit, onToggleNav, navOpen, isMobile, onCollapse, onOpenStyle, style }) {
+export function NotesReader({ file, activeCloId, scrollTick, onActiveClo, editing, onToggleEdit, onToggleNav, navOpen, isMobile, onCollapse, onOpenStyle, style }) {
   const bodyRef = useRef(null);
   const anchors = useRef({});
   const suppress = useRef(false);
@@ -84,18 +90,36 @@ function NotesReader({ file, activeCloId, scrollTick, onActiveClo, editing, onTo
 }
 
 // ---------------- ChatPanel ----------------
-function AnswerBody({ answer, visibleCount, onOpenCite, selectedCiteId, streaming }) {
+// A tutor message stores the AnswerResult sentences directly:
+//   sentences: [{ text, citations:[Citation], ungrounded? }]
+// Each sentence renders its text (inline md) + one chip per citation,
+// or a single inference/gk chip when ungrounded.
+
+function AnswerBody({ sentences, visibleCount, onOpenCite, selectedKey, streaming }) {
   return (
     <div className="answer">
-      {answer.slice(0, visibleCount).map((s, i) => {
+      {sentences.slice(0, visibleCount).map((s, i) => {
         const isLast = i === visibleCount - 1;
+        const chips = [];
+        if (s.citations && s.citations.length) {
+          s.citations.forEach((c, j) => {
+            const key = i + ":" + j;
+            chips.push(
+              <Chip key={key} cite={{ kind: "note", ...c }} selected={selectedKey === key}
+                onOpen={(cite, el) => onOpenCite({ kind: "note", citation: c, siblings: s.citations, key }, el)} />
+            );
+          });
+        } else if (s.ungrounded) {
+          const key = i + ":u";
+          chips.push(
+            <Chip key={key} cite={{ kind: s.ungrounded }} selected={selectedKey === key}
+              onOpen={(cite, el) => onOpenCite({ kind: s.ungrounded, key }, el)} />
+          );
+        }
         return (
           <span className="a-sent" key={i}>
-            {renderInline(s.t)}
-            {s.chips.map((cid) => (
-              <Chip key={cid} citeId={cid} selected={selectedCiteId === cid}
-                onOpen={(c, el) => onOpenCite(c, el, cid)} />
-            ))}
+            {renderInline(s.text)}
+            {chips}
             {streaming && isLast && <span className="stream-caret" />}
             {" "}
           </span>
@@ -105,10 +129,14 @@ function AnswerBody({ answer, visibleCount, onOpenCite, selectedCiteId, streamin
   );
 }
 
-function TutorMessage({ msg, onOpenCite, selectedCiteId }) {
+function countNoteCitations(sentences) {
+  return sentences.reduce((n, s) => n + ((s.citations && s.citations.length) || 0), 0);
+}
+
+function TutorMessage({ msg, onOpenCite, selectedKey }) {
   const [confOpen, setConfOpen] = useState(false);
   const notesOnly = msg.mode === "notesOnly";
-  const visible = msg._visible == null ? msg.answer.length : msg._visible;
+  const visible = msg._visible == null ? msg.sentences.length : msg._visible;
   const streaming = msg._streaming;
   const done = !streaming;
   return (
@@ -119,8 +147,8 @@ function TutorMessage({ msg, onOpenCite, selectedCiteId }) {
         {notesOnly && <span className="notes-only-tag" title="This answer was generated in notes-only mode"><Icon name="book" /> notes-only</span>}
       </div>
       <div className="bubble-tutor">
-        <AnswerBody answer={msg.answer} visibleCount={visible} streaming={streaming}
-          onOpenCite={onOpenCite} selectedCiteId={selectedCiteId} />
+        <AnswerBody sentences={msg.sentences} visibleCount={visible} streaming={streaming}
+          onOpenCite={onOpenCite} selectedKey={selectedKey} />
         {done && notesOnly && msg.boundary && (
           <div className="answer-boundary"><Icon name="book" /> {msg.boundary}</div>
         )}
@@ -128,17 +156,20 @@ function TutorMessage({ msg, onOpenCite, selectedCiteId }) {
           <>
             <div className="answer-foot">
               <ConfidenceBadge level={msg.confidence} open={confOpen} onToggle={() => setConfOpen(v => !v)} />
-              <span className="src-count">{msg.sources} cited {msg.sources === 1 ? "note" : "notes"} · {countChips(msg.answer)} citations</span>
+              <span className="src-count">
+                {msg.sources} cited {msg.sources === 1 ? "note" : "notes"} · {countNoteCitations(msg.sentences)} citations
+                {msg.usage && <span className="msg-cost" title={"Model: " + msg.usage.model + " · in " + msg.usage.inputTokens + " / out " + msg.usage.outputTokens + " tokens"}> · ${msg.usage.estimatedCostUsd.toFixed(4)}</span>}
+              </span>
             </div>
-            {confOpen && <ConfidenceDetail level={msg.confidence} reason={msg.reason} answer={msg.answer} />}
+            {confOpen && <ConfidenceDetail level={msg.confidence} reason={msg.reason} sentences={msg.sentences} />}
           </>
         )}
       </div>
     </div>
   );
 }
-function countChips(answer) { return answer.reduce((n, s) => n + s.chips.filter(c => CITES[c] && CITES[c].kind === "note").length, 0); }
 
+// retrieved entries are { label, title }
 function Thinking({ phase, retrieved, notesOnly }) {
   return (
     <div className="msg">
@@ -153,7 +184,7 @@ function Thinking({ phase, retrieved, notesOnly }) {
           <div className="retrieve-wrap">
             {retrieved.map((r, i) => (
               <span className="retrieve-chip" key={i} style={{ opacity: phase === "retrieving" ? 0.5 : 1 }}>
-                <Icon name="book" /> {r}
+                <Icon name="book" /> {r.label ? r.label + " — " + r.title : (r.title || r)}
               </span>
             ))}
           </div>
@@ -166,12 +197,14 @@ function Thinking({ phase, retrieved, notesOnly }) {
   );
 }
 
-function ChatPanel({ onOpenCite, selectedCiteId, onClose, hasSource, style }) {
-  const [thread, setThread] = useState(() => SEED_THREAD.map(m => ({ ...m })));
-  const [phase, setPhase] = useState("idle");
+export function ChatPanel({ onOpenCite, selectedKey, onClose, hasSource, style }) {
+  const [thread, setThread] = useState([]); // start empty — no hardcoded mock Q&A
+  const [phase, setPhase] = useState("idle"); // idle | retrieving | thinking
   const [input, setInput] = useState("");
   const [notesOnly, setNotesOnly] = useState(false);
   const [pendingMode, setPendingMode] = useState("full");
+  const [retrieved, setRetrieved] = useState([]);
+  const [error, setError] = useState(null);
   const bodyRef = useRef(null);
   const timers = useRef([]);
   const busy = phase !== "idle";
@@ -183,23 +216,46 @@ function ChatPanel({ onOpenCite, selectedCiteId, onClose, hasSource, style }) {
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
   const after = (ms, fn) => { const t = setTimeout(fn, ms); timers.current.push(t); return t; };
 
-  function send(text) {
+  async function send(text) {
     if (busy || !text.trim()) return;
     const mode = notesOnly ? "notesOnly" : "full";
-    const resp = mode === "notesOnly" ? FOLLOWUP_NOTES : FOLLOWUP;
     setPendingMode(mode);
+    setError(null);
+    setRetrieved([]);
     setInput("");
     setThread(t => [...t, { role: "user", text: text.trim() }]);
     setPhase("retrieving");
     scrollDown();
-    after(1200, () => { setPhase("thinking"); scrollDown(); });
-    after(2100, () => {
+
+    try {
+      const result = await chatApi({ question: text.trim(), mode });
+      // surface retrieved list for the "found N notes" UI, then a brief
+      // "composing" beat before revealing the answer (mirrors the prototype).
+      setRetrieved(result.retrieved || []);
+      setPhase("thinking");
+      scrollDown();
+      after(650, () => {
+        setPhase("idle");
+        const base = {
+          role: "tutor", mode,
+          sentences: result.sentences || [],
+          confidence: result.confidence,
+          reason: result.reason,
+          boundary: result.boundary,
+          sources: result.sources,
+          usage: result.usage,
+          _visible: 0, _streaming: true,
+        };
+        setThread(t => [...t, base]);
+        streamSentences(0, (result.sentences || []).length);
+      });
+    } catch (e) {
       setPhase("idle");
-      const base = { role: "tutor", mode, answer: resp.answer, confidence: resp.confidence, reason: resp.reason, boundary: resp.boundary, sources: resp.sources, _visible: 0, _streaming: true };
-      setThread(t => [...t, base]);
-      streamSentences(0, resp.answer.length);
-    });
+      setError(e.message || "The tutor request failed. Please try again.");
+      scrollDown();
+    }
   }
+
   function streamSentences(i, total) {
     if (i > total) {
       setThread(t => t.map((m, idx) => idx === t.length - 1 ? { ...m, _streaming: false, _visible: total } : m));
@@ -207,7 +263,7 @@ function ChatPanel({ onOpenCite, selectedCiteId, onClose, hasSource, style }) {
     }
     setThread(t => t.map((m, idx) => idx === t.length - 1 ? { ...m, _visible: i } : m));
     scrollDown();
-    after(i === 0 ? 250 : 620, () => streamSentences(i + 1, total));
+    after(i === 0 ? 200 : 380, () => streamSentences(i + 1, total));
   }
 
   return (
@@ -233,18 +289,32 @@ function ChatPanel({ onOpenCite, selectedCiteId, onClose, hasSource, style }) {
 
       <div className="panel-body" ref={bodyRef}>
         <div className="chat-body">
+          {thread.length === 0 && !busy && !error && (
+            <div className="msg">
+              <div className="bubble-tutor" style={{ color: "var(--ink-faint)" }}>
+                Ask anything about your imported notes. Every claim in my answer is cited — click a chip to jump to the exact source.
+              </div>
+            </div>
+          )}
           {thread.map((m, i) => (
             m.role === "user"
               ? <div className="msg" key={i}><div className="bubble-user">{m.text}</div></div>
-              : <TutorMessage key={i} msg={m} onOpenCite={onOpenCite} selectedCiteId={selectedCiteId} />
+              : <TutorMessage key={i} msg={m} onOpenCite={onOpenCite} selectedKey={selectedKey} />
           ))}
-          {busy && <Thinking phase={phase} retrieved={(pendingMode === "notesOnly" ? FOLLOWUP_NOTES : FOLLOWUP).retrieved} notesOnly={pendingMode === "notesOnly"} />}
+          {busy && <Thinking phase={phase} retrieved={retrieved} notesOnly={pendingMode === "notesOnly"} />}
+          {error && (
+            <div className="msg">
+              <div className="bubble-tutor" style={{ borderColor: "var(--bad, #B0593F)" }}>
+                <div className="think-line" style={{ color: "var(--bad, #B0593F)" }}><Icon name="close" /> {error}</div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
       {!busy && (
         <div className="suggests">
-          {["How does attention prevent illusory conjunctions?", "What is cortical magnification?"].map((s, i) => (
+          {["Summarise this week's key terms", "Explain the main concept in my notes"].map((s, i) => (
             <button className="suggest" key={i} onClick={() => send(s)}>{s}</button>
           ))}
         </div>
@@ -266,19 +336,33 @@ function ChatPanel({ onOpenCite, selectedCiteId, onClose, hasSource, style }) {
 }
 
 // ---------------- SourcePanel ----------------
-function SourcePanel({ cite, inferCite, getClo, onClose, onOpenInReader, mobileSheet, style }) {
+// `cite` (note) shape from App:
+//   { kind:"note", sectionId, label, quotes:[{citedText,startChar,endChar}] }
+// `inferCite` (ungrounded) shape:
+//   { kind:"inference"|"gk" }
+//
+// Highlight strategy: the backend guarantees citedText is verbatim within
+// section.md AND that [startChar,endChar) are exact indices into section.md.
+// parseBlocks stamps each block with its source char range (_start/_end), so
+// we highlight every block overlapping the cited range — robust to markdown
+// noise (image embeds, nested lists, multi-sentence spans). Multiple
+// citations on a sentence → multi-span nav.
+export function SourcePanel({ cite, inferCite, getClo, onClose, onOpenInReader, mobileSheet, style }) {
   const bodyRef = useRef(null);
-  const sentRefs = useRef({});
+  const spanRefs = useRef({});
   const [navIdx, setNavIdx] = useState(0);
   const [sheetIn, setSheetIn] = useState(false);
 
-  const found = cite && cite.kind === "note" ? getClo(cite.noteId) : null;
+  const isNote = cite && cite.kind === "note";
+  const found = isNote ? getClo(cite.sectionId) : null;
   const clo = found ? found.clo : null;
   const file = found ? found.file : null;
-  const quotesNorm = cite && cite.quotes ? cite.quotes.map(normalizeQuote) : [];
-  const activeNorm = quotesNorm[navIdx];
 
-  useEffect(() => { setNavIdx(0); }, [cite && cite.id]);
+  const cites = isNote && cite.quotes ? cite.quotes : [];
+  // one [start,end] range per citation → one nav step each
+  const ranges = cites.map(q => [q.startChar, q.endChar]);
+
+  useEffect(() => { setNavIdx(0); }, [cite && cite.sectionId, cites.length]);
   useEffect(() => {
     if (!mobileSheet) { setSheetIn(false); return; }
     const t = setTimeout(() => setSheetIn(true), 20);
@@ -288,14 +372,14 @@ function SourcePanel({ cite, inferCite, getClo, onClose, onOpenInReader, mobileS
 
   useLayoutEffect(() => {
     if (!found || !bodyRef.current) return;
-    const el = sentRefs.current[activeNorm];
+    const el = spanRefs.current[navIdx];
     const container = bodyRef.current;
     if (el) {
       const target = el.offsetTop - container.clientHeight * 0.36;
       container.scrollTo({ top: Math.max(0, target), behavior: "smooth" });
       el.classList.remove("pulse"); void el.offsetWidth; el.classList.add("pulse");
     }
-  }, [cite && cite.id, navIdx]);
+  }, [cite && cite.sectionId, navIdx, found]);
 
   if (!found || !clo) {
     const inf = inferCite;
@@ -310,10 +394,10 @@ function SourcePanel({ cite, inferCite, getClo, onClose, onOpenInReader, mobileS
           {inf ? (
             <>
               <span className={"chip " + (inf.kind === "inference" ? "infer" : "gk")} style={{ marginLeft: 0, fontSize: 12, padding: "4px 9px", cursor: "default" }}>
-                [{inf.label}]
+                [{inf.kind === "inference" ? "in" : "gk"}]
               </span>
               <div className="se-t">{inf.kind === "inference" ? "Tutor inference" : "General knowledge"}</div>
-              <div className="se-d">{inf.preview}</div>
+              <div className="se-d">{ungroundedExplainer(inf.kind)}</div>
               <div className="se-d" style={{ fontSize: 12, color: "var(--ink-faint)" }}>
                 This claim is <b>not</b> traceable to a sentence in your notes — treat it as reasoning, not source.
               </div>
@@ -330,7 +414,7 @@ function SourcePanel({ cite, inferCite, getClo, onClose, onOpenInReader, mobileS
     );
   }
 
-  const hl = { quotes: quotesNorm, active: activeNorm, setRef: (q, el) => { if (el) sentRefs.current[q] = el; } };
+  const hl = { ranges, active: navIdx, setRef: (idx, el) => { if (el) spanRefs.current[idx] = el; } };
 
   return (
     <aside className={rootCls} style={style} aria-label="Citation source">
@@ -343,7 +427,7 @@ function SourcePanel({ cite, inferCite, getClo, onClose, onOpenInReader, mobileS
           <span className="sc-badge">{cite.label}</span>
           <div className="sc-meta">
             <span className="sc-note">{clo.clo ? clo.clo + ": " : ""}{clo.title}</span>
-            <span className="sc-where">{file.name}{file.week != null ? " · Week " + file.week : ""} · {cite.quotes.length} sentence{cite.quotes.length > 1 ? "s" : ""}</span>
+            <span className="sc-where">{file.name}{file.week != null ? " · Week " + file.week : ""} · {cites.length} citation{cites.length > 1 ? "s" : ""}</span>
           </div>
           <div className="sc-open"><button onClick={() => onOpenInReader(clo.id)}>Open note</button></div>
         </div>
@@ -359,16 +443,14 @@ function SourcePanel({ cite, inferCite, getClo, onClose, onOpenInReader, mobileS
       </div>
 
       <div className="source-nav">
-        <span>Highlighted span {cite.quotes.length > 1 ? (navIdx + 1) + " of " + cite.quotes.length : "1 of 1"}</span>
-        {cite.quotes.length > 1 && (
+        <span>Highlighted span {cites.length > 1 ? (navIdx + 1) + " of " + cites.length : "1 of 1"}</span>
+        {cites.length > 1 && (
           <div className="sn-btns">
-            <button onClick={() => setNavIdx(i => (i - 1 + cite.quotes.length) % cite.quotes.length)} title="Previous sentence"><Icon name="up" /></button>
-            <button onClick={() => setNavIdx(i => (i + 1) % cite.quotes.length)} title="Next sentence"><Icon name="down" /></button>
+            <button onClick={() => setNavIdx(i => (i - 1 + cites.length) % cites.length)} title="Previous span"><Icon name="up" /></button>
+            <button onClick={() => setNavIdx(i => (i + 1) % cites.length)} title="Next span"><Icon name="down" /></button>
           </div>
         )}
       </div>
     </aside>
   );
 }
-
-Object.assign(window, { NotesReader, ChatPanel, SourcePanel });

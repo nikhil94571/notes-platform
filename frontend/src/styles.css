@@ -546,6 +546,17 @@ body.resizing .resizer-line::after { background: var(--accent); }
   100% { box-shadow: -3px 0 0 var(--accent), 0 0 0 10px rgba(111,174,140,0); }
 }
 .source-prose .sent.pulse { animation: pulseHl .7s ease-out 1; }
+
+/* Block-level cited-span highlight (range-based; wraps whole blocks). */
+.source-prose .md-hl-block {
+  display: block; border-radius: 5px; padding: 2px 8px; margin: 2px -8px;
+}
+.source-prose .md-hl-block.hl-active { box-shadow: -3px 0 0 var(--accent), inset 0 0 0 1px rgba(53,104,89,0.18); }
+.source-prose .md-hl-block > :last-child { margin-bottom: 0; }
+
+/* Per-message estimated cost, shown subtly next to the source count. */
+.answer-foot .msg-cost { color: var(--ink-faint); }
+
 .source-empty {
   height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 12px; padding: 40px; text-align: center; color: var(--ink-mute);

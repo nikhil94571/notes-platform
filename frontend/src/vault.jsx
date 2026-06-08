@@ -1,10 +1,16 @@
 /* ============================================================
    VAULT — import / manage modal.
-   Each .md FILE is a folder (user-named); CLOs inside are
+   Each .md FILE is a folder (user-named); sections inside are
    auto-extracted as children. Name required, Week optional.
+
+   Split-detection / preview is done LOCALLY (md.jsx) for instant
+   feedback + the H-level override buttons. On confirm we POST the
+   raw content to /api/ingest and the backend's returned VaultFile[]
+   becomes the source of truth (handled in App via onAdd).
    ============================================================ */
-const { useState: useStateV, useRef: useRefV } = React;
-const useState = useStateV, useRef = useRefV;
+import React, { useState, useRef } from "react";
+import { Icon } from "./icons.jsx";
+import { detectSplitLevel, headingLevelsPresent, splitByLevel } from "./md.jsx";
 
 let _fuid = 0;
 function nextStageId() { return "stg" + (++_fuid); }
@@ -22,13 +28,18 @@ function deriveName(filename, md) {
 }
 
 // ---------------- Import / Manage Vault modal ----------------
-function ImportModal({ vault, onClose, onAdd, onRemove }) {
+// onAdd(inputs) — inputs: [{ name, week, level, content }] → App POSTs /api/ingest.
+//                 returns a Promise; resolves when committed.
+export function ImportModal({ vault, onClose, onAdd, onRemove }) {
   const [staged, setStaged] = useState([]);
   const [dragOver, setDragOver] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [committing, setCommitting] = useState(false);
+  const [error, setError] = useState(null);
+  const [removingId, setRemovingId] = useState(null);
   const fileRef = useRef(null);
 
-  async function ingest(fileList) {
+  async function readFiles(fileList) {
     const files = [...fileList].filter(f => /\.(md|markdown|txt)$/i.test(f.name));
     if (!files.length) return;
     setBusy(true);
@@ -61,18 +72,38 @@ function ImportModal({ vault, onClose, onAdd, onRemove }) {
     setStaged(s => s.map(n => n.tempId === tempId ? { ...n, level: lvl, sections: splitByLevel(n.md, lvl).sections } : n));
   }
 
-  const canAdd = staged.length > 0 && staged.every(s => (s.name || "").trim().length > 0);
+  const canAdd = !committing && staged.length > 0 && staged.every(s => (s.name || "").trim().length > 0);
 
-  function confirmAdd() {
+  async function confirmAdd() {
     if (!canAdd) return;
-    const built = staged.map(s => buildFile({
+    setError(null);
+    setCommitting(true);
+    const inputs = staged.map(s => ({
       name: s.name.trim(),
       week: s.week === "" || s.week == null ? null : parseInt(s.week, 10),
-      md: s.md,
       level: s.level,
+      content: s.md,
     }));
-    onAdd(built);
-    setStaged([]);
+    try {
+      await onAdd(inputs);
+      setStaged([]);
+    } catch (e) {
+      setError(e.message || "Import failed.");
+    } finally {
+      setCommitting(false);
+    }
+  }
+
+  async function handleRemove(fileId) {
+    setError(null);
+    setRemovingId(fileId);
+    try {
+      await onRemove(fileId);
+    } catch (e) {
+      setError(e.message || "Remove failed.");
+    } finally {
+      setRemovingId(null);
+    }
   }
 
   return (
@@ -87,19 +118,23 @@ function ImportModal({ vault, onClose, onAdd, onRemove }) {
         </div>
 
         <div className="modal-body">
+          {error && (
+            <div className="vault-empty-note" style={{ color: "var(--bad, #B0593F)" }}>{error}</div>
+          )}
           {/* current vault */}
           <div className="vault-list">
             {vault.length === 0 && (
               <div className="vault-empty-note">Your vault is empty. Drop a <b>.md</b> file below to get started.</div>
             )}
             {vault.map(f => (
-              <div className="vault-file-grp" key={f.id}>
+              <div className="vault-file-grp" key={f.id} style={removingId === f.id ? { opacity: 0.5 } : undefined}>
                 <div className="vfg-head">
                   <Icon name="file" className="vfg-ico" />
                   <span className="vfg-name">{f.name}</span>
                   {f.week != null && <span className="vfg-wk">Week {f.week}</span>}
                   <span className="vfg-count">{f.clos.length} section{f.clos.length === 1 ? "" : "s"}{f.splitLevel != null ? " · H" + f.splitLevel : ""}</span>
-                  <button className="vf-remove" title="Remove file from vault" onClick={() => onRemove(f.id)} aria-label={"Remove " + f.name}>
+                  <button className="vf-remove" title="Remove file from vault" disabled={removingId === f.id}
+                    onClick={() => handleRemove(f.id)} aria-label={"Remove " + f.name}>
                     <Icon name="close" />
                   </button>
                 </div>
@@ -120,11 +155,11 @@ function ImportModal({ vault, onClose, onAdd, onRemove }) {
             className={"dropzone" + (dragOver ? " over" : "")}
             onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
             onDragLeave={() => setDragOver(false)}
-            onDrop={(e) => { e.preventDefault(); setDragOver(false); ingest(e.dataTransfer.files); }}
+            onDrop={(e) => { e.preventDefault(); setDragOver(false); readFiles(e.dataTransfer.files); }}
             onClick={() => fileRef.current && fileRef.current.click()}
           >
             <input ref={fileRef} type="file" accept=".md,.markdown,.txt" multiple style={{ display: "none" }}
-              onChange={(e) => { ingest(e.target.files); e.target.value = ""; }} />
+              onChange={(e) => { readFiles(e.target.files); e.target.value = ""; }} />
             <Icon name="upload" className="dz-ico" />
             <div className="dz-title">{busy ? "Reading files…" : "Add a markdown file"}</div>
             <div className="dz-sub">Drag &amp; drop a <b>.md</b> file here, or click to browse. Sections are split out by heading — you can adjust the level after.</div>
@@ -177,7 +212,9 @@ function ImportModal({ vault, onClose, onAdd, onRemove }) {
                 </div>
               ))}
               <button className="btn-primary" disabled={!canAdd} onClick={confirmAdd}>
-                <Icon name="check" /> Add {staged.length} file{staged.length === 1 ? "" : "s"} to vault
+                {committing
+                  ? <><span className="spin" /> Importing…</>
+                  : <><Icon name="check" /> Add {staged.length} file{staged.length === 1 ? "" : "s"} to vault</>}
               </button>
             </div>
           )}
@@ -186,5 +223,3 @@ function ImportModal({ vault, onClose, onAdd, onRemove }) {
     </div>
   );
 }
-
-Object.assign(window, { ImportModal });
