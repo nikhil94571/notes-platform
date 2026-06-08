@@ -1,0 +1,13 @@
+# Session logs live in the "note platform" Obsidian vault (symlinked).
+# Do not commit the symlink into this repo.
+CC-Session-Logs
+CLAUDE-Archive.md
+
+# macOS
+.DS_Store
+
+# Node
+node_modules/
+dist/
+.env
+.env.local

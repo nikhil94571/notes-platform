@@ -1,0 +1,374 @@
+/* ============================================================
+   PANELS — NotesReader (markdown viewer) · ChatPanel · SourcePanel
+   ============================================================ */
+
+// ---------------- NotesReader (renders an entire FILE) ----------------
+function NotesReader({ file, activeCloId, scrollTick, onActiveClo, editing, onToggleEdit, onToggleNav, navOpen, isMobile, onCollapse, onOpenStyle, style }) {
+  const bodyRef = useRef(null);
+  const anchors = useRef({});
+  const suppress = useRef(false);
+  const clos = file ? file.clos : [];
+  const active = clos.find(c => c.id === activeCloId) || clos[0];
+
+  useLayoutEffect(() => {
+    const c = bodyRef.current; if (!c) return;
+    const el = anchors.current[activeCloId];
+    if (el) {
+      suppress.current = true;
+      c.scrollTo({ top: Math.max(0, el.offsetTop - 8), behavior: "smooth" });
+      const t = setTimeout(() => { suppress.current = false; }, 650);
+      return () => clearTimeout(t);
+    } else { c.scrollTop = 0; }
+  }, [scrollTick]);
+
+  function handleScroll() {
+    if (suppress.current) return;
+    const c = bodyRef.current; if (!c) return;
+    const top = c.scrollTop + 90;
+    let cur = clos[0] && clos[0].id;
+    clos.forEach(cl => { const el = anchors.current[cl.id]; if (el && el.offsetTop <= top) cur = cl.id; });
+    if (cur && cur !== activeCloId) onActiveClo(cur);
+  }
+
+  if (!file) return <section className="panel reader" style={style} aria-label="Notes viewer" />;
+
+  return (
+    <section className={"panel reader" + (editing ? " editing" : "")} style={style} aria-label="Notes viewer">
+      <div className="reader-head">
+        {(!navOpen || isMobile) && (
+          <button className="icon-btn" onClick={onToggleNav} title="Show notes list" aria-label="Show notes list">
+            <Icon name="menu" />
+          </button>
+        )}
+        <div className="reader-crumb">
+          <Icon name="file" className="rc-file" />
+          <span className="ttl">{file.name}</span>
+          {active && <span className="rc-clo">{active.clo || active.label}</span>}
+          {file.week != null && <span className="wk">· Week {file.week}</span>}
+        </div>
+        <button className="tbtn" onClick={onOpenStyle} title="Markdown styles">
+          <Icon name="type" /> Style
+        </button>
+        <button className={"tbtn" + (editing ? " active" : "")} onClick={onToggleEdit} title="Toggle edit mode">
+          <Icon name="edit" /> {editing ? "Done" : "Edit"}
+        </button>
+        {!isMobile && (
+          <button className="icon-btn" onClick={onCollapse} title="Hide notes (focus the tutor)" aria-label="Hide notes">
+            <Icon name="panelClose" />
+          </button>
+        )}
+      </div>
+      {editing && (
+        <div className="edit-banner"><span className="dot" /> Edit mode — click anywhere to revise. Changes are local to this prototype.</div>
+      )}
+      <div className="panel-body" ref={bodyRef} onScroll={handleScroll}>
+        <article className="reader-body">
+          <div className="prose md-prose" contentEditable={editing} suppressContentEditableWarning={true} spellCheck={false}>
+            {file.preBlocks && file.preBlocks.length > 0 && (
+              <div className="clo-section pre"><Markdown blocks={file.preBlocks} /></div>
+            )}
+            {clos.map(clo => (
+              <section className="clo-section" key={clo.id}
+                data-screen-label={clo.clo || clo.title}
+                ref={(el) => { if (el) anchors.current[clo.id] = el; }}>
+                <h1 className="md-h md-h1 clo-title">{clo.clo ? clo.clo + ": " : ""}{clo.title}</h1>
+                <Markdown blocks={clo.blocks} />
+              </section>
+            ))}
+            {clos.length > 1 && <div className="week-end">End of {file.name} · {clos.length} learning objectives</div>}
+          </div>
+        </article>
+      </div>
+    </section>
+  );
+}
+
+// ---------------- ChatPanel ----------------
+function AnswerBody({ answer, visibleCount, onOpenCite, selectedCiteId, streaming }) {
+  return (
+    <div className="answer">
+      {answer.slice(0, visibleCount).map((s, i) => {
+        const isLast = i === visibleCount - 1;
+        return (
+          <span className="a-sent" key={i}>
+            {renderInline(s.t)}
+            {s.chips.map((cid) => (
+              <Chip key={cid} citeId={cid} selected={selectedCiteId === cid}
+                onOpen={(c, el) => onOpenCite(c, el, cid)} />
+            ))}
+            {streaming && isLast && <span className="stream-caret" />}
+            {" "}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+function TutorMessage({ msg, onOpenCite, selectedCiteId }) {
+  const [confOpen, setConfOpen] = useState(false);
+  const notesOnly = msg.mode === "notesOnly";
+  const visible = msg._visible == null ? msg.answer.length : msg._visible;
+  const streaming = msg._streaming;
+  const done = !streaming;
+  return (
+    <div className="msg">
+      <div className="msg-row">
+        <span className="msg-ava tutor">AI</span>
+        <span className="msg-who">Tutor</span>
+        {notesOnly && <span className="notes-only-tag" title="This answer was generated in notes-only mode"><Icon name="book" /> notes-only</span>}
+      </div>
+      <div className="bubble-tutor">
+        <AnswerBody answer={msg.answer} visibleCount={visible} streaming={streaming}
+          onOpenCite={onOpenCite} selectedCiteId={selectedCiteId} />
+        {done && notesOnly && msg.boundary && (
+          <div className="answer-boundary"><Icon name="book" /> {msg.boundary}</div>
+        )}
+        {done && (
+          <>
+            <div className="answer-foot">
+              <ConfidenceBadge level={msg.confidence} open={confOpen} onToggle={() => setConfOpen(v => !v)} />
+              <span className="src-count">{msg.sources} cited {msg.sources === 1 ? "note" : "notes"} · {countChips(msg.answer)} citations</span>
+            </div>
+            {confOpen && <ConfidenceDetail level={msg.confidence} reason={msg.reason} answer={msg.answer} />}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+function countChips(answer) { return answer.reduce((n, s) => n + s.chips.filter(c => CITES[c] && CITES[c].kind === "note").length, 0); }
+
+function Thinking({ phase, retrieved, notesOnly }) {
+  return (
+    <div className="msg">
+      <div className="msg-row"><span className="msg-ava tutor">AI</span><span className="msg-who">Tutor</span>{notesOnly && <span className="notes-only-tag"><Icon name="book" /> notes-only</span>}</div>
+      <div className="bubble-tutor">
+        <div className="thinking">
+          <div className="think-line">
+            {phase === "retrieving"
+              ? <><span className="spin" /> {notesOnly ? "Searching your notes (strict)" : "Searching your notes"}<span className="dots"><span>.</span><span>.</span><span>.</span></span></>
+              : <><Icon name="check" className="check" /> Found {retrieved.length} relevant {retrieved.length === 1 ? "note" : "notes"}</>}
+          </div>
+          <div className="retrieve-wrap">
+            {retrieved.map((r, i) => (
+              <span className="retrieve-chip" key={i} style={{ opacity: phase === "retrieving" ? 0.5 : 1 }}>
+                <Icon name="book" /> {r}
+              </span>
+            ))}
+          </div>
+          {phase === "thinking" && (
+            <div className="think-line"><span className="spin" /> {notesOnly ? "Composing a notes-only answer" : "Composing a grounded answer"}<span className="dots"><span>.</span><span>.</span><span>.</span></span></div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ChatPanel({ onOpenCite, selectedCiteId, onClose, hasSource, style }) {
+  const [thread, setThread] = useState(() => SEED_THREAD.map(m => ({ ...m })));
+  const [phase, setPhase] = useState("idle");
+  const [input, setInput] = useState("");
+  const [notesOnly, setNotesOnly] = useState(false);
+  const [pendingMode, setPendingMode] = useState("full");
+  const bodyRef = useRef(null);
+  const timers = useRef([]);
+  const busy = phase !== "idle";
+
+  const scrollDown = useCallback(() => {
+    requestAnimationFrame(() => { if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight; });
+  }, []);
+  useEffect(() => { scrollDown(); });
+  useEffect(() => () => timers.current.forEach(clearTimeout), []);
+  const after = (ms, fn) => { const t = setTimeout(fn, ms); timers.current.push(t); return t; };
+
+  function send(text) {
+    if (busy || !text.trim()) return;
+    const mode = notesOnly ? "notesOnly" : "full";
+    const resp = mode === "notesOnly" ? FOLLOWUP_NOTES : FOLLOWUP;
+    setPendingMode(mode);
+    setInput("");
+    setThread(t => [...t, { role: "user", text: text.trim() }]);
+    setPhase("retrieving");
+    scrollDown();
+    after(1200, () => { setPhase("thinking"); scrollDown(); });
+    after(2100, () => {
+      setPhase("idle");
+      const base = { role: "tutor", mode, answer: resp.answer, confidence: resp.confidence, reason: resp.reason, boundary: resp.boundary, sources: resp.sources, _visible: 0, _streaming: true };
+      setThread(t => [...t, base]);
+      streamSentences(0, resp.answer.length);
+    });
+  }
+  function streamSentences(i, total) {
+    if (i > total) {
+      setThread(t => t.map((m, idx) => idx === t.length - 1 ? { ...m, _streaming: false, _visible: total } : m));
+      return;
+    }
+    setThread(t => t.map((m, idx) => idx === t.length - 1 ? { ...m, _visible: i } : m));
+    scrollDown();
+    after(i === 0 ? 250 : 620, () => streamSentences(i + 1, total));
+  }
+
+  return (
+    <section className={"panel chat" + (hasSource ? "" : " no-source")} style={style} aria-label="AI tutor chat">
+      <div className="panel-head">
+        <span className="msg-ava tutor" style={{ width: 24, height: 24 }}>AI</span>
+        <div style={{ display: "flex", flexDirection: "column" }}>
+          <span className="ph-title">Tutor</span>
+          <span className="ph-sub">grounded in your notes</span>
+        </div>
+        <div style={{ marginLeft: "auto", display: "flex", gap: 4 }}>
+          <button className="icon-btn" onClick={onClose} title="Hide tutor"><Icon name="close" /></button>
+        </div>
+      </div>
+
+      <div className={"chat-mode" + (notesOnly ? " on" : "")}>
+        <div className="cm-text">
+          <span className="cm-title"><Icon name="book" /> Notes-only mode</span>
+          <span className="cm-desc">{notesOnly ? "your next answer will be drawn only from your notes" : "your next answer may use inference & general knowledge"}</span>
+        </div>
+        <Switch checked={notesOnly} onChange={setNotesOnly} ariaLabel="Notes-only mode" />
+      </div>
+
+      <div className="panel-body" ref={bodyRef}>
+        <div className="chat-body">
+          {thread.map((m, i) => (
+            m.role === "user"
+              ? <div className="msg" key={i}><div className="bubble-user">{m.text}</div></div>
+              : <TutorMessage key={i} msg={m} onOpenCite={onOpenCite} selectedCiteId={selectedCiteId} />
+          ))}
+          {busy && <Thinking phase={phase} retrieved={(pendingMode === "notesOnly" ? FOLLOWUP_NOTES : FOLLOWUP).retrieved} notesOnly={pendingMode === "notesOnly"} />}
+        </div>
+      </div>
+
+      {!busy && (
+        <div className="suggests">
+          {["How does attention prevent illusory conjunctions?", "What is cortical magnification?"].map((s, i) => (
+            <button className="suggest" key={i} onClick={() => send(s)}>{s}</button>
+          ))}
+        </div>
+      )}
+
+      <div className="composer">
+        <div className="composer-box">
+          <textarea rows={1} value={input} placeholder="Ask about your notes…"
+            onChange={(e) => { setInput(e.target.value); e.target.style.height = "auto"; e.target.style.height = Math.min(e.target.scrollHeight, 120) + "px"; }}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input); } }} />
+          <button className="send-btn" disabled={busy || !input.trim()} onClick={() => send(input)} title="Send">
+            <Icon name="send" />
+          </button>
+        </div>
+        <div className="composer-hint">{notesOnly ? "Notes-only · your next answer stays within your imported notes" : "Every claim is cited · click a chip to see the source"}</div>
+      </div>
+    </section>
+  );
+}
+
+// ---------------- SourcePanel ----------------
+function SourcePanel({ cite, inferCite, getClo, onClose, onOpenInReader, mobileSheet, style }) {
+  const bodyRef = useRef(null);
+  const sentRefs = useRef({});
+  const [navIdx, setNavIdx] = useState(0);
+  const [sheetIn, setSheetIn] = useState(false);
+
+  const found = cite && cite.kind === "note" ? getClo(cite.noteId) : null;
+  const clo = found ? found.clo : null;
+  const file = found ? found.file : null;
+  const quotesNorm = cite && cite.quotes ? cite.quotes.map(normalizeQuote) : [];
+  const activeNorm = quotesNorm[navIdx];
+
+  useEffect(() => { setNavIdx(0); }, [cite && cite.id]);
+  useEffect(() => {
+    if (!mobileSheet) { setSheetIn(false); return; }
+    const t = setTimeout(() => setSheetIn(true), 20);
+    return () => clearTimeout(t);
+  }, [mobileSheet]);
+  const rootCls = "panel source" + (mobileSheet ? (sheetIn ? " sheet-open" : "") : "");
+
+  useLayoutEffect(() => {
+    if (!found || !bodyRef.current) return;
+    const el = sentRefs.current[activeNorm];
+    const container = bodyRef.current;
+    if (el) {
+      const target = el.offsetTop - container.clientHeight * 0.36;
+      container.scrollTo({ top: Math.max(0, target), behavior: "smooth" });
+      el.classList.remove("pulse"); void el.offsetWidth; el.classList.add("pulse");
+    }
+  }, [cite && cite.id, navIdx]);
+
+  if (!found || !clo) {
+    const inf = inferCite;
+    return (
+      <aside className={rootCls} style={style} aria-label="Citation source">
+        <div className="panel-head">
+          <Icon name="quote" />
+          <span className="ph-title">Source</span>
+          <button className="icon-btn" style={{ marginLeft: "auto" }} onClick={onClose}><Icon name="close" /></button>
+        </div>
+        <div className="source-empty">
+          {inf ? (
+            <>
+              <span className={"chip " + (inf.kind === "inference" ? "infer" : "gk")} style={{ marginLeft: 0, fontSize: 12, padding: "4px 9px", cursor: "default" }}>
+                [{inf.label}]
+              </span>
+              <div className="se-t">{inf.kind === "inference" ? "Tutor inference" : "General knowledge"}</div>
+              <div className="se-d">{inf.preview}</div>
+              <div className="se-d" style={{ fontSize: 12, color: "var(--ink-faint)" }}>
+                This claim is <b>not</b> traceable to a sentence in your notes — treat it as reasoning, not source.
+              </div>
+            </>
+          ) : (
+            <>
+              <Icon name="quote" className="se-ico" />
+              <div className="se-t">No citation open</div>
+              <div className="se-d">Click a citation chip in the tutor's answer to see the exact sentence highlighted here.</div>
+            </>
+          )}
+        </div>
+      </aside>
+    );
+  }
+
+  const hl = { quotes: quotesNorm, active: activeNorm, setRef: (q, el) => { if (el) sentRefs.current[q] = el; } };
+
+  return (
+    <aside className={rootCls} style={style} aria-label="Citation source">
+      <div className="source-head">
+        <div className="sh-top">
+          <span className="sh-eyebrow">Evidence</span>
+          <button className="icon-btn" style={{ marginLeft: "auto" }} onClick={onClose} title="Close source"><Icon name="close" /></button>
+        </div>
+        <div className="source-card">
+          <span className="sc-badge">{cite.label}</span>
+          <div className="sc-meta">
+            <span className="sc-note">{clo.clo ? clo.clo + ": " : ""}{clo.title}</span>
+            <span className="sc-where">{file.name}{file.week != null ? " · Week " + file.week : ""} · {cite.quotes.length} sentence{cite.quotes.length > 1 ? "s" : ""}</span>
+          </div>
+          <div className="sc-open"><button onClick={() => onOpenInReader(clo.id)}>Open note</button></div>
+        </div>
+      </div>
+
+      <div className="panel-body" ref={bodyRef}>
+        <article className="source-body">
+          <div className="source-prose md-prose">
+            <h1 className="md-h md-h1 clo-title">{clo.clo ? clo.clo + ": " : ""}{clo.title}</h1>
+            <Markdown blocks={clo.blocks} hl={hl} />
+          </div>
+        </article>
+      </div>
+
+      <div className="source-nav">
+        <span>Highlighted span {cite.quotes.length > 1 ? (navIdx + 1) + " of " + cite.quotes.length : "1 of 1"}</span>
+        {cite.quotes.length > 1 && (
+          <div className="sn-btns">
+            <button onClick={() => setNavIdx(i => (i - 1 + cite.quotes.length) % cite.quotes.length)} title="Previous sentence"><Icon name="up" /></button>
+            <button onClick={() => setNavIdx(i => (i + 1) % cite.quotes.length)} title="Next sentence"><Icon name="down" /></button>
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+Object.assign(window, { NotesReader, ChatPanel, SourcePanel });

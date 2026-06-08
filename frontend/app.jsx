@@ -1,0 +1,264 @@
+/* ============================================================
+   APP — composes the three coexisting, resizable surfaces.
+   Vault = list of FILES; each file's CLOs are nav children.
+   ============================================================ */
+const { useMemo } = React;
+
+function useIsMobile() {
+  const [m, setM] = useState(() => window.matchMedia("(max-width: 1080px)").matches);
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 1080px)");
+    const fn = (e) => setM(e.matches);
+    mq.addEventListener("change", fn);
+    return () => mq.removeEventListener("change", fn);
+  }, []);
+  return m;
+}
+
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+function Resizer({ onStart, onDrag, ariaLabel }) {
+  function down(e) {
+    e.preventDefault();
+    const sx = e.clientX;
+    onStart && onStart();
+    document.body.classList.add("resizing");
+    const move = (ev) => onDrag(ev.clientX - sx);
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      document.body.classList.remove("resizing");
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }
+  return (
+    <div className="resizer" onPointerDown={down} role="separator" aria-label={ariaLabel} tabIndex={-1}>
+      <span className="resizer-line" />
+    </div>
+  );
+}
+
+function App() {
+  const isMobile = useIsMobile();
+
+  // ---- vault (files) ----
+  const [vault, setVault] = useState(() => SEED_FILES.map(f => buildFile({ ...f, seed: true })));
+  const filesById = useMemo(() => Object.fromEntries(vault.map(f => [f.id, f])), [vault]);
+  const closIndex = useMemo(() => {
+    const m = {};
+    vault.forEach(f => f.clos.forEach(c => { m[c.id] = { clo: c, file: f }; }));
+    return m;
+  }, [vault]);
+  const getClo = useCallback((id) => closIndex[id], [closIndex]);
+
+  // ---- active position ----
+  const [activeFileId, setActiveFileId] = useState("f_modular");
+  const [activeCloId, setActiveCloId] = useState("clo17");
+  const [scrollTick, setScrollTick] = useState(0);
+  const activeFile = filesById[activeFileId] || vault[0];
+
+  useEffect(() => {
+    if (!closIndex[activeCloId]) {
+      const first = vault[0] && vault[0].clos[0];
+      if (first) { setActiveFileId(vault[0].id); setActiveCloId(first.id); }
+    }
+  }, [vault]);
+
+  // ---- panel visibility ----
+  const [navOpen, setNavOpen] = useState(true);
+  const [readerOpen, setReaderOpen] = useState(true);
+  const [chatOpen, setChatOpen] = useState(true);
+  const [editing, setEditing] = useState(false);
+  const [query, setQuery] = useState("");
+
+  const [sourceOpen, setSourceOpen] = useState(false);
+  const [activeCite, setActiveCite] = useState(null);
+  const [selectedCiteId, setSelectedCiteId] = useState(null);
+
+  const [vaultOpen, setVaultOpen] = useState(false);
+  const [styleOpen, setStyleOpen] = useState(false);
+
+  // markdown element colours (persisted)
+  const [mdStyle, setMdStyle] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("uninotes_mdstyle")) || {}; } catch (e) { return {}; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem("uninotes_mdstyle", JSON.stringify(mdStyle)); } catch (e) {}
+  }, [mdStyle]);
+  function setMdColor(key, color) {
+    setMdStyle(s => { const n = { ...s }; if (color) n[key] = color; else delete n[key]; return n; });
+  }
+
+  const [mobileTab, setMobileTab] = useState("reader");
+  const [navDrawer, setNavDrawer] = useState(false);
+
+  const [widths, setWidths] = useState({ nav: 256, chat: 410, source: 440 });
+  const dragRef = useRef(0);
+
+  // ---- actions ----
+  function selectClo(cloId) {
+    const e = closIndex[cloId];
+    if (!e) return;
+    setActiveFileId(e.file.id);
+    setActiveCloId(cloId);
+    setReaderOpen(true);
+    setScrollTick(t => t + 1);
+    if (isMobile) { setNavDrawer(false); setMobileTab("reader"); }
+  }
+  function onActiveClo(id) { setActiveCloId(id); }
+
+  function openCite(cite, el, cid) {
+    if (cite.kind !== "note") { setActiveCite(null); setSelectedCiteId(cid); setSourceOpen(true); return; }
+    setActiveCite(cite);
+    setSelectedCiteId(cid);
+    setSourceOpen(true);
+    if (!isMobile && window.innerWidth < 1380 && navOpen) setNavOpen(false);
+  }
+  function closeSource() { setSourceOpen(false); setActiveCite(null); setSelectedCiteId(null); }
+  function openInReader(cloId) { selectClo(cloId); if (isMobile) setSourceOpen(false); }
+
+  function toggleReader() { setReaderOpen(v => { const n = !v; if (!n && !chatOpen) setChatOpen(true); return n; }); }
+  function toggleChat() { setChatOpen(v => { const n = !v; if (!n && !readerOpen) setReaderOpen(true); return n; }); }
+  function collapseReader() { setReaderOpen(false); setChatOpen(true); }
+
+  function addToVault(files) {
+    setVault(v => [...v, ...files]);
+    const firstNew = files[0] && files[0].clos[0];
+    if (firstNew) { setActiveFileId(files[0].id); setActiveCloId(firstNew.id); setReaderOpen(true); setScrollTick(t => t + 1); }
+  }
+  function removeFromVault(fileId) { setVault(v => v.filter(f => f.id !== fileId)); }
+
+  // ---- layout ----
+  const showReader = isMobile ? true : readerOpen;
+  const showChat = isMobile ? true : chatOpen;
+  const showSource = sourceOpen;
+  const navCollapsed = isMobile ? !navDrawer : !navOpen;
+  const readerIsFlex = showReader;
+
+  const navStyle = !isMobile ? { flex: "0 0 " + widths.nav + "px", width: widths.nav } : undefined;
+  const readerStyle = !isMobile ? { flex: "1 1 0", minWidth: 0 } : undefined;
+  const chatStyle = !isMobile
+    ? (readerIsFlex ? { flex: "0 0 " + widths.chat + "px", width: widths.chat } : { flex: "1 1 0", width: "auto", minWidth: 0 })
+    : undefined;
+  const sourceStyle = !isMobile ? { flex: "0 0 " + widths.source + "px", width: widths.source } : undefined;
+
+  const mainStyle = isMobile
+    ? { "--show-reader": mobileTab === "reader" ? "flex" : "none", "--show-chat": mobileTab === "chat" ? "flex" : "none" }
+    : undefined;
+
+  const showNavResizer = !isMobile && navOpen && (showReader || showChat);
+  const showReaderChatResizer = !isMobile && showReader && showChat;
+  const showSourceResizer = !isMobile && showSource && (showChat || showReader);
+
+  const appVars = {};
+  Object.keys(mdStyle).forEach(k => { if (mdStyle[k]) appVars["--md-" + k + "-color"] = mdStyle[k]; });
+
+  return (
+    <div className="app" style={appVars}>
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-mark">UN</div>
+          <div style={{ display: "flex", flexDirection: "column", lineHeight: 1.15 }}>
+            <span className="brand-name">Uni&nbsp;Notes</span>
+            <span className="brand-sub">Vision &amp; Cognition</span>
+          </div>
+        </div>
+
+        {!isMobile && (
+          <button className={"tbtn" + (navOpen ? " active" : "")} style={{ marginLeft: 6 }}
+            onClick={() => setNavOpen(v => !v)} title="Toggle notes list">
+            <Icon name="sidebar" /> Notes list
+          </button>
+        )}
+        <button className="tbtn import-btn" onClick={() => setVaultOpen(true)} title="Import / manage your vault">
+          <Icon name="upload" /> Import<span className="ib-count">{vault.length}</span>
+        </button>
+
+        <div className="topbar-spacer" />
+
+        <div className="seg hide-mobile" role="group" aria-label="Visible panels">
+          <button className={readerOpen ? "on" : ""} onClick={toggleReader} title="Toggle notes"><Icon name="book" /> Notes</button>
+          <button className={chatOpen ? "on" : ""} onClick={toggleChat} title="Toggle tutor"><Icon name="chat" /> Tutor</button>
+          <button className={showSource ? "on" : ""} onClick={() => (showSource ? closeSource() : setSourceOpen(true))} title="Toggle source"><Icon name="quote" /> Source</button>
+        </div>
+      </header>
+
+      <div className="main" style={mainStyle}>
+        <div className={"scrim" + (isMobile && navDrawer ? " show" : "")} onClick={() => setNavDrawer(false)} />
+
+        {/* NAV RAIL */}
+        <nav className={"panel nav" + (navCollapsed ? " collapsed" : "") + (isMobile && navDrawer ? " drawer-open" : "")}
+          style={!isMobile && navOpen ? navStyle : undefined} aria-label="Notes navigation">
+          <div className="nav-head">
+            <span className="nav-head-title"><Icon name="folder" /> Vault</span>
+            <button className="nav-add" onClick={() => setVaultOpen(true)} title="Add notes"><Icon name="plus" /></button>
+          </div>
+          <div className="nav-search">
+            <Icon name="search" className="si" />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search notes or CLO…" aria-label="Search notes" />
+          </div>
+          <div className="panel-body">
+            <NavTree files={vault} currentCloId={activeCloId} onSelectClo={selectClo} query={query} />
+          </div>
+        </nav>
+        {showNavResizer && (
+          <Resizer ariaLabel="Resize notes list"
+            onStart={() => { dragRef.current = widths.nav; }}
+            onDrag={(dx) => setWidths(w => ({ ...w, nav: clamp(dragRef.current + dx, 190, 420) }))} />
+        )}
+
+        {/* NOTES READER */}
+        {showReader && (
+          <NotesReader file={activeFile} activeCloId={activeCloId} scrollTick={scrollTick} onActiveClo={onActiveClo}
+            editing={editing} onToggleEdit={() => setEditing(v => !v)}
+            navOpen={navOpen} onToggleNav={() => (isMobile ? setNavDrawer(true) : setNavOpen(true))}
+            isMobile={isMobile} onCollapse={collapseReader} onOpenStyle={() => setStyleOpen(true)} style={readerStyle} />
+        )}
+        {showReaderChatResizer && (
+          <Resizer ariaLabel="Resize tutor panel"
+            onStart={() => { dragRef.current = widths.chat; }}
+            onDrag={(dx) => setWidths(w => ({ ...w, chat: clamp(dragRef.current - dx, 330, 640) }))} />
+        )}
+
+        {/* CHAT */}
+        {showChat && (
+          <ChatPanel onOpenCite={openCite} selectedCiteId={selectedCiteId}
+            onClose={toggleChat} hasSource={showSource && !isMobile} style={chatStyle} />
+        )}
+        {showSourceResizer && (
+          <Resizer ariaLabel="Resize source panel"
+            onStart={() => { dragRef.current = widths.source; }}
+            onDrag={(dx) => setWidths(w => ({ ...w, source: clamp(dragRef.current - dx, 330, 680) }))} />
+        )}
+
+        {/* SOURCE */}
+        {showSource && (
+          <SourcePanel cite={activeCite}
+            inferCite={!activeCite && selectedCiteId ? CITES[selectedCiteId] : null}
+            getClo={getClo} onClose={closeSource} onOpenInReader={openInReader}
+            mobileSheet={isMobile} style={sourceStyle} />
+        )}
+      </div>
+
+      {isMobile && (
+        <nav className="mtabs">
+          <button className={mobileTab === "reader" ? "on" : ""} onClick={() => setMobileTab("reader")}><Icon name="book" /> Notes</button>
+          <button className={mobileTab === "chat" ? "on" : ""} onClick={() => setMobileTab("chat")}><Icon name="chat" /> Tutor</button>
+        </nav>
+      )}
+
+      {vaultOpen && (
+        <ImportModal vault={vault} onClose={() => setVaultOpen(false)} onAdd={addToVault} onRemove={removeFromVault} />
+      )}
+
+      {styleOpen && (
+        <MarkdownStyleMenu value={mdStyle} onSet={setMdColor} onResetAll={() => setMdStyle({})} onClose={() => setStyleOpen(false)} />
+      )}
+
+      <TooltipLayer />
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);

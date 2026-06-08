@@ -1,0 +1,257 @@
+/* ============================================================
+   MD — markdown engine: parse → blocks, render → React
+   Supports: headings, paragraphs, **bold** *italic* `code`
+   ~~strike~~ [links](), nested ordered/unordered lists,
+   > blockquotes, ``` fenced code, | tables |, --- rules.
+   Also: splitClos() pulls "CLO N" sections out of a file.
+   ============================================================ */
+
+// ---- inline ----
+function stripInline(t) {
+  return (t || "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/~~([^~]+)~~/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/\s+/g, " ").trim();
+}
+function normalizeQuote(t) { return stripInline(t); }
+
+const INLINE_RE = /(\*\*([^*]+)\*\*|__([^_]+)__|\*([^*]+)\*|_([^_]+)_|`([^`]+)`|~~([^~]+)~~|\[([^\]]+)\]\(([^)]+)\))/g;
+function renderInline(text) {
+  if (text == null) return null;
+  const out = []; let last = 0, m, key = 0;
+  INLINE_RE.lastIndex = 0;
+  while ((m = INLINE_RE.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    if (m[2] != null) out.push(<strong key={key++}>{m[2]}</strong>);
+    else if (m[3] != null) out.push(<strong key={key++}>{m[3]}</strong>);
+    else if (m[4] != null) out.push(<em key={key++}>{m[4]}</em>);
+    else if (m[5] != null) out.push(<em key={key++}>{m[5]}</em>);
+    else if (m[6] != null) out.push(<code key={key++} className="md-code">{m[6]}</code>);
+    else if (m[7] != null) out.push(<s key={key++}>{m[7]}</s>);
+    else if (m[8] != null) out.push(<a key={key++} href={m[9]} target="_blank" rel="noopener noreferrer">{m[8]}</a>);
+    last = INLINE_RE.lastIndex;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+// ---- sentence split (for source-panel quote highlighting only) ----
+function splitSentences(text) {
+  const parts = (text || "").match(/[^.!?]+(?:[.!?]+["')\]]*|$)/g);
+  return (parts || [text]).map(p => p.trim()).filter(Boolean);
+}
+
+// ---- block parser ----
+const indentOf = (l) => l.match(/^(\s*)/)[1].replace(/\t/g, "    ").length;
+const LIST_RE = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+
+function isBlockStart(line) {
+  return /^\s*#{1,6}\s+/.test(line) || /^\s*```/.test(line) || /^\s*>\s?/.test(line) ||
+    LIST_RE.test(line) || /^\s*([-*_])\1\1+\s*$/.test(line) || /^\s*\|.*\|/.test(line);
+}
+
+function parseList(lines, start) {
+  const base = indentOf(lines[start]);
+  const ordered = /\d/.test(lines[start].match(LIST_RE)[2]);
+  const items = []; let i = start;
+  while (i < lines.length) {
+    const l = lines[i];
+    if (/^\s*$/.test(l)) {
+      if (i + 1 < lines.length && LIST_RE.test(lines[i + 1]) && indentOf(lines[i + 1]) >= base) { i++; continue; }
+      break;
+    }
+    const m = l.match(LIST_RE);
+    if (!m) break;
+    const ind = indentOf(l);
+    if (ind < base) break;
+    if (ind > base) {
+      const { block, next } = parseList(lines, i);
+      if (items.length) items[items.length - 1].children = block;
+      i = next; continue;
+    }
+    items.push({ text: m[3].trim(), children: null });
+    i++;
+  }
+  return { block: { type: "list", ordered, items }, next: i };
+}
+
+function parseBlocks(md) {
+  const lines = (md || "").replace(/\r\n/g, "\n").split("\n");
+  const blocks = []; let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^\s*$/.test(line)) { i++; continue; }
+
+    const fence = line.match(/^\s*```(.*)$/);
+    if (fence) {
+      const lang = fence[1].trim(); const buf = []; i++;
+      while (i < lines.length && !/^\s*```/.test(lines[i])) { buf.push(lines[i]); i++; }
+      i++; blocks.push({ type: "code", lang, code: buf.join("\n") }); continue;
+    }
+    if (/^\s*([-*_])\1\1+\s*$/.test(line)) { blocks.push({ type: "hr" }); i++; continue; }
+
+    const h = line.match(/^\s*(#{1,6})\s+(.*)$/);
+    if (h) { blocks.push({ type: "heading", level: h[1].length, text: h[2].replace(/\s*#+\s*$/, "").trim() }); i++; continue; }
+
+    if (/^\s*>\s?/.test(line)) {
+      const buf = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i])) { buf.push(lines[i].replace(/^\s*>\s?/, "")); i++; }
+      blocks.push({ type: "blockquote", blocks: parseBlocks(buf.join("\n")) }); continue;
+    }
+
+    if (/^\s*\|.*\|/.test(line) && i + 1 < lines.length && /^\s*\|?[\s:|-]+\|\s*$/.test(lines[i + 1]) && lines[i + 1].includes("-")) {
+      const cells = (s) => s.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+      const head = cells(line); const rows = []; i += 2;
+      while (i < lines.length && /\|/.test(lines[i]) && lines[i].trim()) { rows.push(cells(lines[i].trim())); i++; }
+      blocks.push({ type: "table", head, rows }); continue;
+    }
+
+    if (LIST_RE.test(line)) { const { block, next } = parseList(lines, i); blocks.push(block); i = next; continue; }
+
+    const buf = [];
+    while (i < lines.length && !/^\s*$/.test(lines[i]) && !isBlockStart(lines[i])) { buf.push(lines[i].trim()); i++; }
+    blocks.push({ type: "paragraph", text: buf.join(" ") });
+  }
+  return blocks;
+}
+
+// ---- headings & heading-level splitting ----
+const HEAD_RE = /^\s*(#{1,6})(?!#)\s+(.+?)\s*#*\s*$/;
+function getHeadings(md) {
+  const out = [];
+  (md || "").replace(/\r\n/g, "\n").split("\n").forEach(line => {
+    const m = line.match(HEAD_RE);
+    if (m) out.push({ level: m[1].length, text: m[2].trim() });
+  });
+  return out;
+}
+function headingLevelsPresent(md) {
+  return [...new Set(getHeadings(md).map(h => h.level))].sort((a, b) => a - b);
+}
+// pick the most sensible heading level to split a file into sections
+function detectSplitLevel(md) {
+  const heads = getHeadings(md);
+  if (heads.length === 0) return null;
+  const byLevel = {};
+  heads.forEach(h => {
+    const b = byLevel[h.level] || (byLevel[h.level] = { count: 0, clo: 0 });
+    b.count++;
+    if (/^CLO\s*\d+/i.test(h.text)) b.clo++;
+  });
+  // 1) prefer a level whose headings look like CLOs
+  let best = null;
+  Object.keys(byLevel).map(Number).forEach(l => {
+    const b = byLevel[l];
+    if (b.clo > 0 && (best == null || b.clo > byLevel[best].clo || (b.clo === byLevel[best].clo && l < best))) best = l;
+  });
+  if (best != null) return best;
+  // 2) else the shallowest level that occurs at least twice
+  let cand = null;
+  Object.keys(byLevel).map(Number).sort((a, b) => a - b).forEach(l => { if (cand == null && byLevel[l].count >= 2) cand = l; });
+  if (cand != null) return cand;
+  // 3) else the shallowest heading present
+  return Math.min(...heads.map(h => h.level));
+}
+function parseSectionTitle(raw) {
+  const m = raw.match(/^CLO\s*(\d+)\s*[:.\-–—]?\s*(.*)$/i);
+  if (m) return { cloNum: parseInt(m[1], 10), title: (m[2] || ("CLO " + m[1])).trim() };
+  return { cloNum: null, title: raw.trim() };
+}
+// split markdown into sections at headings of exactly `level`
+function splitByLevel(md, level) {
+  if (level == null) return { preMd: (md || "").trim(), sections: [] };
+  const lines = (md || "").replace(/\r\n/g, "\n").split("\n");
+  const re = new RegExp("^\\s*#{" + level + "}(?!#)\\s+(.+?)\\s*#*\\s*$");
+  const pre = []; const sections = []; let cur = null;
+  for (const line of lines) {
+    const m = line.match(re);
+    if (m) { const { cloNum, title } = parseSectionTitle(m[1].trim()); cur = { cloNum, title, lines: [] }; sections.push(cur); }
+    else if (cur) cur.lines.push(line);
+    else pre.push(line);
+  }
+  return { preMd: pre.join("\n").trim(), sections: sections.map(s => ({ cloNum: s.cloNum, title: s.title, md: s.lines.join("\n").trim() })) };
+}
+
+// build a file object {id,name,week,splitLevel,preBlocks,clos:[{id,cloNum,clo,title,blocks}]}
+function buildFile({ id, name, week, md, seed, level }) {
+  const lvl = level != null ? level : detectSplitLevel(md);
+  const fileId = id || ("file_" + Math.random().toString(36).slice(2, 8));
+  const { preMd, sections } = splitByLevel(md, lvl);
+  if (sections.length === 0) {
+    return {
+      id: fileId, name, week: week == null ? null : week, splitLevel: lvl,
+      preBlocks: [],
+      clos: [{ id: fileId + "-c0", cloNum: null, clo: null, label: "C1", title: name, blocks: parseBlocks(preMd || md) }],
+    };
+  }
+  const clos = sections.map((s, idx) => ({
+    id: seed && s.cloNum != null ? ("clo" + s.cloNum) : (fileId + "-c" + (s.cloNum != null ? s.cloNum : ("i" + idx))),
+    cloNum: s.cloNum,
+    clo: s.cloNum != null ? "CLO " + s.cloNum : null,
+    label: s.cloNum != null ? "C" + s.cloNum : "C" + (idx + 1),
+    title: s.title || (s.cloNum != null ? "CLO " + s.cloNum : name),
+    blocks: parseBlocks(s.md),
+  }));
+  return { id: fileId, name, week: week == null ? null : week, splitLevel: lvl, preBlocks: preMd ? parseBlocks(preMd) : [], clos };
+}
+
+// ---- renderer ----
+function MDList({ block }) {
+  const Tag = block.ordered ? "ol" : "ul";
+  return (
+    <Tag className="md-list">
+      {block.items.map((it, i) => (
+        <li key={i}>{renderInline(it.text)}{it.children && <MDList block={it.children} />}</li>
+      ))}
+    </Tag>
+  );
+}
+
+function MDParagraph({ text, hl }) {
+  if (!hl) return <p className="md-p">{renderInline(text)}</p>;
+  const sents = splitSentences(text);
+  return (
+    <p className="md-p">
+      {sents.map((s, i) => {
+        const norm = normalizeQuote(s);
+        const isHl = hl.quotes.indexOf(norm) !== -1;
+        if (!isHl) return <React.Fragment key={i}>{renderInline(s)}{" "}</React.Fragment>;
+        const isActive = norm === hl.active;
+        return (
+          <span key={i} className={"sent " + (isActive ? "hl-active" : "hl")}
+            ref={(el) => hl.setRef(norm, el)}>
+            {renderInline(s)}{" "}
+          </span>
+        );
+      })}
+    </p>
+  );
+}
+
+function MDBlock({ b, hl }) {
+  switch (b.type) {
+    case "heading": { const lvl = Math.min(b.level, 6); const Tag = "h" + lvl; return <Tag className={"md-h md-h" + lvl}>{renderInline(b.text)}</Tag>; }
+    case "paragraph": return <MDParagraph text={b.text} hl={hl} />;
+    case "list": return <MDList block={b} />;
+    case "blockquote": return <blockquote className="md-quote"><Markdown blocks={b.blocks} /></blockquote>;
+    case "code": return <pre className="md-pre"><code>{b.code}</code></pre>;
+    case "hr": return <hr className="md-hr" />;
+    case "table": return (
+      <table className="md-table">
+        <thead><tr>{b.head.map((h, i) => <th key={i}>{renderInline(h)}</th>)}</tr></thead>
+        <tbody>{b.rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{renderInline(c)}</td>)}</tr>)}</tbody>
+      </table>
+    );
+    default: return null;
+  }
+}
+
+function Markdown({ blocks, hl }) {
+  return <>{(blocks || []).map((b, i) => <MDBlock key={i} b={b} hl={hl} />)}</>;
+}
+
+Object.assign(window, { stripInline, normalizeQuote, renderInline, splitSentences, parseBlocks, getHeadings, headingLevelsPresent, detectSplitLevel, splitByLevel, buildFile, Markdown });

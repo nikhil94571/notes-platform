@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Uni Notes — 4 Directions</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;0,7..72,600;1,7..72,400&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Serif:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,500;0,8..60,600;1,8..60,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: #E7E7E4; }
+  body {
+    font-family: 'Public Sans', sans-serif;
+    color: #1b1d22;
+    -webkit-font-smoothing: antialiased;
+    padding: 56px 48px 96px;
+  }
+  .page { max-width: 1200px; margin: 0 auto; }
+
+  .masthead { margin-bottom: 40px; }
+  .eyebrow {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
+    color: #8a8a82; margin-bottom: 14px;
+  }
+  .masthead h1 { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 12px; }
+  .masthead p { font-size: 15.5px; line-height: 1.55; color: #55564f; max-width: 680px; }
+  .masthead p strong { color: #1b1d22; font-weight: 600; }
+
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+
+  .card {
+    background: #fff; border-radius: 14px; overflow: hidden;
+    border: 1px solid #d7d7d2;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.04), 0 12px 28px -18px rgba(0,0,0,0.22);
+    display: flex; flex-direction: column;
+  }
+  .card-head {
+    display: flex; align-items: baseline; justify-content: space-between;
+    padding: 16px 20px 14px; border-bottom: 1px solid #ececea;
+  }
+  .card-head .num {
+    font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.14em;
+    color: #9a9a92;
+  }
+  .card-head .name { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
+
+  /* The live preview surface — each direction restyles this */
+  .surface { padding: 24px 24px 26px; min-height: 268px; }
+  .surface .crumb {
+    font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase;
+    opacity: 0.6; margin-bottom: 10px;
+  }
+  .surface h3 { font-size: 19px; line-height: 1.25; margin-bottom: 12px; font-weight: 600; }
+  .surface .body { font-size: 14.5px; line-height: 1.62; margin-bottom: 16px; }
+  .surface .hl { padding: 1px 3px; border-radius: 3px; }
+
+  .tutor {
+    border-radius: 10px; padding: 13px 14px 12px; font-size: 13.5px; line-height: 1.6;
+  }
+  .tutor .meta {
+    display: flex; align-items: center; gap: 8px; margin-bottom: 8px;
+    font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase;
+  }
+  .conf-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  .chip {
+    font-family: 'IBM Plex Mono', monospace; font-size: 10.5px; font-weight: 500;
+    padding: 1px 5px; border-radius: 5px; vertical-align: 1.5px; margin-left: 2px;
+    white-space: nowrap;
+  }
+  .chip.inf { font-style: normal; }
+
+  .spec {
+    padding: 14px 20px 18px; border-top: 1px solid #ececea; background: #fafafa;
+  }
+  .swatches { display: flex; gap: 7px; margin-bottom: 12px; }
+  .sw { width: 26px; height: 26px; border-radius: 6px; border: 1px solid rgba(0,0,0,0.1); }
+  .spec-row {
+    font-family: 'IBM Plex Mono', monospace; font-size: 11px; line-height: 1.7;
+    color: #55564f;
+  }
+  .spec-row b { color: #1b1d22; font-weight: 600; }
+  .rationale { font-size: 13px; line-height: 1.5; color: #44453f; margin-top: 10px; }
+
+  .foot { margin-top: 40px; font-size: 13.5px; color: #6a6b63; line-height: 1.6; }
+  .foot code {
+    font-family: 'IBM Plex Mono', monospace; font-size: 12px;
+    background: #dededa; padding: 1px 5px; border-radius: 4px;
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="masthead">
+    <div class="eyebrow">Uni Notes · study tool · visual directions</div>
+    <h1>Four directions for a cited-study environment</h1>
+    <p>Each card is a live slice of the real product — a note heading, a line of reading prose, and a tutor sentence ending in a <strong>citation chip</strong>, plus a <strong>highlighted evidence span</strong> — rendered in that direction's actual fonts and colors. The goal: make citations read as <em>evidence</em>, not decoration. Pick one, or mix (e.g. "Direction 3's type, Direction 1's accent").</p>
+  </div>
+
+  <div class="grid">
+
+    <!-- 1. SIGNAL DESK -->
+    <div class="card">
+      <div class="card-head"><span class="name">Signal Desk</span><span class="num">01 / COOL · LIGHT</span></div>
+      <div class="surface" style="background:#F6F7F9; color:#16181D; font-family:'Public Sans',sans-serif;">
+        <div class="crumb" style="font-family:'IBM Plex Mono',monospace;">Week 4 · CLO 17</div>
+        <h3>Functional modularisation</h3>
+        <div class="body">The visual system is organised into specialised modules — colour, motion, and form are each processed along <span class="hl" style="background:#cfe0ff;">partially separate pathways</span> before being recombined.</div>
+        <div class="tutor" style="background:#fff; border:1px solid #e3e6eb;">
+          <div class="meta"><span class="conf-dot" style="background:#2563EB;"></span><span style="color:#5b6270;">Tutor · High confidence</span></div>
+          Binding is how the brain re-unites these separate features into one object.<span class="chip" style="background:#2563EB; color:#fff;">W4·C17</span><span class="chip inf" style="background:#eef1f6; color:#2563EB; border:1px solid #c9d6f0;">in</span>
+        </div>
+      </div>
+      <div class="spec">
+        <div class="swatches">
+          <div class="sw" style="background:#F6F7F9;"></div>
+          <div class="sw" style="background:#16181D;"></div>
+          <div class="sw" style="background:#2563EB;"></div>
+          <div class="sw" style="background:#cfe0ff;"></div>
+        </div>
+        <div class="spec-row"><b>BG</b> #F6F7F9 &nbsp;·&nbsp; <b>Accent</b> #2563EB &nbsp;·&nbsp; <b>Type</b> Public Sans + IBM Plex Mono</div>
+        <div class="rationale">Civic-grade neutral sans = institutional trust; a single electric signal-blue and mono tags make every citation feel like a precise instrument reading.</div>
+      </div>
+    </div>
+
+    <!-- 2. READING SERIF -->
+    <div class="card">
+      <div class="card-head"><span class="name">Reading Serif</span><span class="num">02 / SAGE · LIGHT</span></div>
+      <div class="surface" style="background:#F3F4F1; color:#1C1E1B; font-family:'Literata',serif;">
+        <div class="crumb" style="font-family:'IBM Plex Mono',monospace;">Week 4 · CLO 17</div>
+        <h3 style="font-weight:600;">Functional modularisation</h3>
+        <div class="body">The visual system is organised into specialised modules — colour, motion, and form are each processed along <span class="hl" style="background:#cfe6d6;">partially separate pathways</span> before being recombined.</div>
+        <div class="tutor" style="background:#fbfcfa; border:1px solid #dde3da; font-family:'IBM Plex Sans',sans-serif;">
+          <div class="meta"><span class="conf-dot" style="background:#356859;"></span><span style="color:#5d6b5d;">Tutor · High confidence</span></div>
+          Binding is how the brain re-unites these separate features into one object.<span class="chip" style="background:#356859; color:#fff;">W4·C17</span><span class="chip inf" style="background:#e7efe8; color:#356859; border:1px solid #bcd3bf;">gk</span>
+        </div>
+      </div>
+      <div class="spec">
+        <div class="swatches">
+          <div class="sw" style="background:#F3F4F1;"></div>
+          <div class="sw" style="background:#1C1E1B;"></div>
+          <div class="sw" style="background:#356859;"></div>
+          <div class="sw" style="background:#cfe6d6;"></div>
+        </div>
+        <div class="spec-row"><b>BG</b> #F3F4F1 &nbsp;·&nbsp; <b>Accent</b> #356859 &nbsp;·&nbsp; <b>Type</b> Literata + IBM Plex Sans + Mono</div>
+        <div class="rationale">Literata is engineered for sustained on-screen reading (not magazine flourish); a sage-tinted paper and scholarly green keep highlights calm and legible during long revision.</div>
+      </div>
+    </div>
+
+    <!-- 3. INSTRUMENT -->
+    <div class="card">
+      <div class="card-head"><span class="name">Instrument</span><span class="num">03 / NEUTRAL · LIGHT</span></div>
+      <div class="surface" style="background:#FAFAFA; color:#16191C; font-family:'IBM Plex Serif',serif;">
+        <div class="crumb" style="font-family:'IBM Plex Mono',monospace;">Week 4 · CLO 17</div>
+        <h3 style="font-family:'IBM Plex Sans',sans-serif; font-weight:600;">Functional modularisation</h3>
+        <div class="body">The visual system is organised into specialised modules — colour, motion, and form are each processed along <span class="hl" style="background:#bfe6ea;">partially separate pathways</span> before being recombined.</div>
+        <div class="tutor" style="background:#fff; border:1px solid #e2e4e6; font-family:'IBM Plex Sans',sans-serif;">
+          <div class="meta"><span class="conf-dot" style="background:#0E7C86;"></span><span style="color:#5c6468;">Tutor · High confidence</span></div>
+          Binding is how the brain re-unites these separate features into one object.<span class="chip" style="background:#0E7C86; color:#fff;">W4·C17</span><span class="chip inf" style="background:#e4f1f2; color:#0E7C86; border:1px solid #b6dcdf;">in</span>
+        </div>
+      </div>
+      <div class="spec">
+        <div class="swatches">
+          <div class="sw" style="background:#FAFAFA;"></div>
+          <div class="sw" style="background:#16191C;"></div>
+          <div class="sw" style="background:#0E7C86;"></div>
+          <div class="sw" style="background:#bfe6ea;"></div>
+        </div>
+        <div class="spec-row"><b>BG</b> #FAFAFA &nbsp;·&nbsp; <b>Accent</b> #0E7C86 &nbsp;·&nbsp; <b>Type</b> IBM Plex Serif / Sans / Mono</div>
+        <div class="rationale">One engineered superfamily across reading, UI, and code makes citations feel native to a precision instrument; a cool teal reads technical and trustworthy, never consumer-flashy.</div>
+      </div>
+    </div>
+
+    <!-- 4. NIGHT CARREL -->
+    <div class="card">
+      <div class="card-head"><span class="name">Night Carrel</span><span class="num">04 / WARM · DARK</span></div>
+      <div class="surface" style="background:#16181B; color:#E7E3DA; font-family:'Source Serif 4',serif;">
+        <div class="crumb" style="font-family:'JetBrains Mono',monospace; opacity:0.55;">Week 4 · CLO 17</div>
+        <h3 style="font-weight:600; color:#F2EEE5;">Functional modularisation</h3>
+        <div class="body" style="color:#cfcabf;">The visual system is organised into specialised modules — colour, motion, and form are each processed along <span class="hl" style="background:rgba(224,166,90,0.30); color:#f4ecdd;">partially separate pathways</span> before being recombined.</div>
+        <div class="tutor" style="background:#1e2125; border:1px solid #2c2f34; color:#dad6cc;">
+          <div class="meta"><span class="conf-dot" style="background:#E0A65A;"></span><span style="color:#9a958a;">Tutor · High confidence</span></div>
+          Binding is how the brain re-unites these separate features into one object.<span class="chip" style="background:#E0A65A; color:#16181B; font-family:'JetBrains Mono',monospace;">W4·C17</span><span class="chip inf" style="background:rgba(224,166,90,0.14); color:#E0A65A; border:1px solid rgba(224,166,90,0.4); font-family:'JetBrains Mono',monospace;">in</span>
+        </div>
+      </div>
+      <div class="spec">
+        <div class="swatches">
+          <div class="sw" style="background:#16181B;"></div>
+          <div class="sw" style="background:#E7E3DA;"></div>
+          <div class="sw" style="background:#E0A65A;"></div>
+          <div class="sw" style="background:#4a3c28;"></div>
+        </div>
+        <div class="spec-row"><b>BG</b> #16181B &nbsp;·&nbsp; <b>Accent</b> #E0A65A &nbsp;·&nbsp; <b>Type</b> Source Serif 4 + JetBrains Mono</div>
+        <div class="rationale">A low-glare dark carrel for late-night exam revision; warm ink on near-black with a single amber reserved exclusively for cited evidence and highlights.</div>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="foot">
+    Reply with a number (or a mix). Once you pick, I'll build the full interactive prototype — notes viewer + chat + the citation→highlight sidebar, all three coexisting, with the chip-click interaction working end to end. <br />
+    Tip: you can also tell me to swap any one axis — e.g. <code>03 type, 02 green accent</code>.
+  </div>
+</div>
+</body>
+</html>
