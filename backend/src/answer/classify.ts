@@ -1,28 +1,32 @@
 /* ============================================================
-   INFERENCE CLASSIFICATION — a post-answer recalibration pass.
+   INFERENCE CLASSIFICATION — a notes-grounded audit pass.
 
-   The answer engine (anthropic.ts) blanket-flags EVERY uncited
-   text block as `ungrounded: "inference"`. But most uncited
-   sentences are connective tissue, transitions, or obvious
-   restatements of cited material — not genuine reasoning jumps.
-   That over-flagging tanks the confidence rating.
+   The answer engine (anthropic.ts) blanket-flags every UNCITED
+   text block as `ungrounded: "inference"`. That over-flags, and
+   it also UNDER-flags: the engine never sees the source notes, so
 
-   This pass re-examines each currently-`ungrounded` sentence in
-   the context of the full answer (a cheap Haiku call) and
-   reclassifies it as:
-     - obvious   → CLEAR the flag (transition/restatement/obvious
-                   consequence of cited material; no flag needed),
-     - inference → keep `ungrounded: "inference"` + explanation,
-     - gk        → set `ungrounded: "gk"` + explanation.
-   Then confidence + reason are RECOMPUTED from the post-
-   classification flags, which is far more forgiving than the
-   engine's original harsher classify — matching the /hps310
-   skill's "only flag genuine reasoning/outside facts" behaviour.
+     1. FALSE POSITIVES — the Citations API splits a sentence into
+        fragments at citation boundaries. An uncited fragment of an
+        otherwise-grounded sentence (e.g. "…the problem" before the
+        cited "cannot be fixed by water alone") looks like an
+        inference even though the claim IS in the notes.
+     2. FALSE NEGATIVES — a sentence that CITES a concept but then
+        APPLIES it to a novel scenario to reach a conclusion the
+        notes don't state ("the mouse is demonstrating episodic-like
+        memory") is never examined, because cited sentences aren't
+        candidates.
+
+   This pass gives the classifier the actual SOURCE NOTES and lets
+   it judge EVERY claim-bearing sentence — cited OR uncited — and
+   return ONLY the genuine inferences / outside-knowledge. Output
+   stays small and the default is "not flagged". A flagged sentence
+   KEEPS any citations it has (a sentence can be cited AND make an
+   inferential leap).
 
    Mirrors retrieve/rerank.ts + answer/review.ts: a forced tool
-   call, `thinking:{type:"disabled"}`, estimateCost, and FAIL
-   OPEN — any API/parse error returns the answer UNCHANGED and
-   warns to stderr; it NEVER throws.
+   call, `thinking:{type:"disabled"}`, estimateCost, and FAIL OPEN —
+   any API/parse error returns the answer UNCHANGED and warns to
+   stderr; it NEVER throws.
    ============================================================ */
 
 import Anthropic from "@anthropic-ai/sdk";
@@ -35,31 +39,46 @@ import type {
   UngroundedKind,
 } from "../types.js";
 
-/** A post-answer classification + recalibration pass. */
-export interface Classifier {
-  readonly name: string;
-  /** Returns a NEW AnswerResult with recalibrated flags + confidence.
-   *  Does NOT mutate the input. */
-  classify(question: string, answer: AnswerResult): Promise<AnswerResult>;
+/** The notes the answer drew from — what the classifier audits against.
+ *  The server/CLI map their retrieved sections to this shape. */
+export interface SourceNote {
+  label: string;
+  title: string;
+  md: string;
 }
 
-/** A currently-`ungrounded` sentence paired with its real index in
- *  answer.sentences. Only these are candidates for reclassification —
- *  grounded sentences (with citations) are left untouched. */
+/** A notes-grounded classification + recalibration pass. */
+export interface Classifier {
+  readonly name: string;
+  /** Returns a NEW AnswerResult with recalibrated flags + confidence,
+   *  judging every claim-bearing sentence against `sources`. Does NOT
+   *  mutate the input. */
+  classify(
+    question: string,
+    answer: AnswerResult,
+    sources: SourceNote[],
+  ): Promise<AnswerResult>;
+}
+
+/** A claim-bearing sentence paired with its real index in answer.sentences. */
 interface Candidate {
   index: number;
   sentence: AnswerSentence;
 }
 
-/** Select the reclassification candidates: sentences that currently have an
- *  `ungrounded` flag AND non-trivial (non-empty) text. `index` is the real
- *  position in answer.sentences so results map back cleanly. Exported for tests. */
+/** Select the claim-bearing sentences the classifier should judge: non-empty,
+ *  more than ~3 words, and NOT a pure markdown heading line (skip text starting
+ *  with `#`). CITED and UNCITED sentences are both candidates. `index` is the
+ *  real position in answer.sentences so results map back cleanly. Exported for
+ *  tests. */
 export function candidates(answer: AnswerResult): Candidate[] {
   const out: Candidate[] = [];
   answer.sentences.forEach((sentence, index) => {
-    if (sentence.ungrounded !== undefined && sentence.text.trim().length > 0) {
-      out.push({ index, sentence });
-    }
+    const text = sentence.text.trim();
+    if (text.length === 0) return;
+    if (text.startsWith("#")) return; // pure markdown heading line
+    if (wordCount(text) <= 3) return; // too short to bear a claim
+    out.push({ index, sentence });
   });
   return out;
 }
@@ -68,37 +87,41 @@ export function candidates(answer: AnswerResult): Candidate[] {
 // Confidence recompute — the calibrated, forgiving heuristic.
 // ---------------------------------------------------------------
 
-/** The three reclassification verdicts the model may return per candidate. */
-type ClassKind = "obvious" | "inference" | "gk";
+/** The two flag kinds the model may return per sentence. */
+type ClassKind = UngroundedKind; // "inference" | "gk"
 
-const VALID_KINDS: ReadonlySet<string> = new Set(["obvious", "inference", "gk"]);
+const VALID_KINDS: ReadonlySet<string> = new Set(["inference", "gk"]);
 
-/** Recompute confidence + reason from the POST-classification flags. This
- *  replaces the engine's harsher classify for the final result.
+/** Recompute confidence + reason from the POST-classification flags.
  *
- *  - grounded = sentences with ≥1 citation,
- *  - flagged  = sentences still carrying an `ungrounded` flag
- *               (substantive uncited claims — inference/gk).
+ *  Note: flagged now includes CITED-but-flagged sentences (a cited sentence
+ *  can still make an inferential leap), so grounded is computed as "has a
+ *  citation AND is not flagged".
  *
- *  Forgiving, matching the skill: a well-grounded answer with a couple of
- *  genuine inferences reads high/medium, not low.
+ *  - grounded = sentences with ≥1 citation AND not `ungrounded`,
+ *  - flagged  = sentences with an `ungrounded` flag (inference/gk).
+ *
+ *  Forgiving, matching the /hps310 skill: a well-grounded answer with a couple
+ *  of genuine inferences reads high/medium, not low.
  *    high   — flagged is 0, OR flagged ≤ 1, OR flagged share ≤ ~0.15,
  *    medium — flagged share ≤ ~0.4,
- *    low    — substantive uncited claims dominate, or nothing is grounded.
+ *    low    — substantive inferences dominate, or nothing is grounded.
  *
  *  Exported so the wire-in + tests share one source of truth. */
 export function recomputeConfidence(sentences: AnswerSentence[]): {
   confidence: Confidence;
   reason: string;
 } {
-  const grounded = sentences.filter((s) => s.citations.length > 0).length;
+  const grounded = sentences.filter(
+    (s) => s.citations.length > 0 && s.ungrounded === undefined,
+  ).length;
   const flagged = sentences.filter((s) => s.ungrounded !== undefined).length;
 
   if (grounded === 0 && flagged === 0) {
     return { confidence: "low", reason: "The model produced no grounded answer." };
   }
   if (grounded === 0) {
-    // Nothing is grounded but there are substantive uncited claims.
+    // Nothing is grounded but there are substantive flagged claims.
     return {
       confidence: "low",
       reason: `No sentences are grounded in cited notes; ${flagged} substantive claim(s) flagged.`,
@@ -133,30 +156,32 @@ export function recomputeConfidence(sentences: AnswerSentence[]): {
   };
 }
 
-/** Apply a per-index verdict map onto a COPY of the answer's sentences.
- *  - obvious        → clear `ungrounded` (set to undefined) + drop explanation,
- *  - inference / gk → set `ungrounded` + set explanation.
- *  Only candidate indices are touched; everything else is copied verbatim.
+/** Apply per-index flags onto a COPY of the answer's sentences.
+ *  - The answer engine blanket-flags EVERY uncited block as "inference"; that
+ *    flag is meaningless after this pass, so it is CLEARED on every sentence
+ *    (including headings and tiny connective fragments the classifier never
+ *    judged — otherwise they'd keep the stale engine flag).
+ *  - Then each returned flag sets `ungrounded`=kind + `explanation` on its index.
+ *  - CITATIONS ARE PRESERVED on every sentence, including flagged ones.
  *  Then recompute confidence/reason. Returns a NEW AnswerResult (no mutation).
  *  Exported so the LLM + mock paths + tests share one applier. */
 export function applyClassification(
   answer: AnswerResult,
-  verdicts: Map<number, { kind: ClassKind; explanation: string }>,
+  flags: Map<number, { kind: ClassKind; explanation: string }>,
 ): AnswerResult {
   const sentences: AnswerSentence[] = answer.sentences.map((s, index) => {
-    const v = verdicts.get(index);
-    if (v === undefined) return { ...s };
-    if (v.kind === "obvious") {
-      // Clear the flag: trivial/transitional/restatement — no flag needed.
-      const { ungrounded: _u, explanation: _e, ...rest } = s;
-      return { ...rest };
-    }
-    // inference | gk → carry the flag + a one-clause explanation.
-    const kind: UngroundedKind = v.kind === "gk" ? "gk" : "inference";
+    // Clear the engine's blanket flag on every sentence (citations preserved).
+    const { ungrounded: _u, explanation: _e, ...rest } = s;
+    const flag = flags.get(index);
+    if (flag === undefined) return { ...rest }; // not flagged ⇒ grounded/obvious
+
+    const kind: UngroundedKind = flag.kind === "gk" ? "gk" : "inference";
     return {
-      ...s,
+      ...rest,
       ungrounded: kind,
-      ...(v.explanation.trim().length > 0 ? { explanation: v.explanation.trim() } : {}),
+      ...(flag.explanation.trim().length > 0
+        ? { explanation: flag.explanation.trim() }
+        : {}),
     };
   });
 
@@ -169,93 +194,114 @@ export function applyClassification(
 // ---------------------------------------------------------------
 
 const SYSTEM_PROMPT =
-  "You are auditing a tutor's answer to separate genuine inferences and outside " +
-  "knowledge from trivial connective text. Each sentence is tagged [G] (grounded " +
-  "in cited notes — treat as established context) or [?index] (uncited — you must " +
-  "classify it).\n\n" +
-  "The test for each [?] sentence: could a reader fully justify it using ONLY the " +
-  "cited [G] material?\n" +
-  "- 'obvious' — a pure transition or signpost ('The problem this creates', 'How it " +
-  "is solved'), or a restatement/summary/direct logical consequence of nearby [G] " +
-  "content. It introduces NO new facts, methods, named concepts, or examples.\n" +
-  "- 'inference' — a genuine reasoning step, synthesis, or conclusion that goes " +
-  "beyond what the notes state (it follows by reasoning, but the reader could not " +
-  "get it from the notes alone).\n" +
-  "- 'gk' — a fact, method, named concept, example, or detail drawn from general/" +
-  "outside knowledge that is NOT in the notes (e.g. applying a statistical " +
-  "technique, naming a study, theory, or term, or stating background the notes " +
-  "do not contain).\n\n" +
-  "Flag substantive uncited content. If a [?] sentence asserts facts, methods, " +
-  "named concepts, examples, or conclusions not present in the [G] material, it is " +
-  "'inference' or 'gk' — do NOT mark it 'obvious' just because it reads " +
-  "authoritatively or fluently. Reserve 'obvious' strictly for transitions and " +
-  "restatements of the cited content. When a passage signals it is going beyond the " +
-  "notes (e.g. 'this goes beyond the documents', 'your notes don't cover…'), the " +
-  "substantive sentences in it are 'inference' or 'gk', not 'obvious'.\n\n" +
-  "For 'inference'/'gk' give a one-clause explanation of what is added and why it's " +
-  "beyond the notes; for 'obvious' leave the explanation empty.";
+  "You audit a tutor's answer against the student's SOURCE NOTES, deciding which " +
+  "sentences genuinely go BEYOND the notes. Default to GROUNDED — flag sparingly.\n\n" +
+  "A sentence is GROUNDED (do NOT flag) if its claim is supported by the SOURCE " +
+  "NOTES, whether or not it was formally cited. BEFORE flagging anything, check " +
+  "the notes: if the fact, term, mechanism, definition, or concept appears in or " +
+  "follows from the notes, it is grounded. The answer is split into fragments at " +
+  "citation points, so a fragment may just continue a grounded sentence — judge by " +
+  "full meaning with the notes and surrounding sentences.\n\n" +
+  "Two flag kinds, used sparingly:\n" +
+  "- 'inference' — a genuine reasoning leap, synthesis, or APPLYING a concept to a " +
+  "new SPECIFIC scenario to reach a conclusion the notes do not state (e.g. " +
+  "concluding that THIS particular animal demonstrates a named memory type, or " +
+  "mapping THIS patient's symptom to a region). Flag this even if the sentence " +
+  "cites the underlying concept — the citation grounds the concept, but the " +
+  "application to the new case is the inference.\n" +
+  "- 'gk' — a specific fact, method, named study, or term that is genuinely ABSENT " +
+  "from the source notes.\n\n" +
+  "HARD RULES:\n" +
+  "- A CITED sentence can NEVER be 'gk' (the citation proves the content is in the " +
+  "notes). A cited sentence may only be flagged 'inference', and only for a real " +
+  "application/conclusion leap.\n" +
+  "- Do NOT flag a term or concept as 'gk' if it appears anywhere in the SOURCE " +
+  "NOTES — finding it there makes it grounded.\n" +
+  "- Definitions and mechanism descriptions drawn from the notes are grounded. When " +
+  "unsure, do NOT flag.\n\n" +
+  "Return ONLY the inference/gk sentences (omit every grounded one); for each give a " +
+  "one-clause explanation of what goes beyond the notes.";
 
-/** Tool the model is forced to call, giving us reliable structured output. */
+/** Tool the model is forced to call, giving us reliable structured output.
+ *  The model returns ONLY the sentences that are genuine inferences / outside
+ *  knowledge — everything omitted is treated as grounded/obvious. */
 const CLASSIFY_TOOL: Anthropic.Tool = {
-  name: "submit_classification",
-  description: "Submit a classification for each uncited [?] sentence.",
+  name: "submit_flags",
+  description:
+    "Submit ONLY the answer sentences that go beyond the source notes (genuine " +
+    "inferences or outside knowledge). Omit every grounded/obvious sentence.",
   input_schema: {
     type: "object",
     properties: {
-      items: {
+      flags: {
         type: "array",
         items: {
           type: "object",
           properties: {
             index: {
               type: "integer",
-              description: "The [?index] of the candidate sentence, exactly as given.",
+              description: "The [index] of the answer sentence, exactly as given.",
             },
             kind: {
               type: "string",
-              enum: ["obvious", "inference", "gk"],
+              enum: ["inference", "gk"],
               description:
-                "obvious = transition/restatement/obvious consequence (no flag); inference = a reasoning step beyond the notes; gk = an outside fact not in the notes.",
+                "inference = a reasoning leap / synthesis / application to a new scenario beyond the notes; gk = an outside fact, method, named study, or term not in the notes.",
             },
             explanation: {
               type: "string",
-              description:
-                "One clause on what is inferred/added and why it's beyond the notes (empty for 'obvious').",
+              description: "One clause on what goes beyond the notes.",
             },
           },
           required: ["index", "kind", "explanation"],
         },
       },
     },
-    required: ["items"],
+    required: ["flags"],
   },
 };
 
-/** One parsed classification entry from the model's tool call. */
-interface RawItem {
+/** One parsed flag from the model's tool call. */
+interface RawFlag {
   index: number;
   kind: ClassKind;
   explanation: string;
 }
 
-/** Build a compact numbered view of the WHOLE answer: every sentence with a
- *  one-char tag — grounded `[G]` (context only) vs candidate `[?index]` — and
- *  its text, so the model can judge each candidate relative to the grounded
- *  content around it. The candidate's tag carries its real index. */
-function buildAnswerView(answer: AnswerResult, candidateIdx: ReadonlySet<number>): string {
-  return answer.sentences
-    .map((s, index) => {
-      const text = s.text.trim();
-      if (candidateIdx.has(index)) return `[?${index}] ${text}`;
-      // Everything else is grounded/context: cited prose or empty connective.
-      return `[G] ${text}`;
-    })
-    .filter((line) => line.length > 4) // drop pure-empty connective fragments
-    .join("\n");
+/** Collapse newlines/runs of whitespace to single spaces. */
+function singleLine(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
 }
 
-/** LLM classifier. Forces a `submit_classification` tool call on Claude (Haiku
- *  by default) with thinking disabled for speed/cost, parses the structured
+/** Build the two-part view the model audits:
+ *  (a) SOURCE NOTES — each as `[label] title: <md truncated to ~600 chars>`,
+ *  (b) ANSWER — every claim-bearing sentence as `[index] (cited|uncited) <text>`. */
+function buildView(
+  sources: SourceNote[],
+  candidates: Candidate[],
+): string {
+  const notes =
+    sources.length === 0
+      ? "(no source notes provided)"
+      : sources
+          .map((n) => {
+            const md = singleLine(n.md).slice(0, 1600);
+            return `[${n.label}] ${singleLine(n.title)}: ${md}`;
+          })
+          .join("\n");
+
+  const answer = candidates
+    .map((c) => {
+      const tag = c.sentence.citations.length > 0 ? "cited" : "uncited";
+      return `[${c.index}] (${tag}) ${singleLine(c.sentence.text)}`;
+    })
+    .join("\n");
+
+  return `SOURCE NOTES:\n${notes}\n\nANSWER (judge each line):\n${answer}`;
+}
+
+/** LLM classifier. Forces a `submit_flags` tool call on Claude (Haiku by
+ *  default) with thinking disabled for speed/cost, parses the structured
  *  output, applies it, and recomputes confidence. FAILS OPEN on any error. */
 export class LLMClassifier implements Classifier {
   readonly name = "llm";
@@ -267,31 +313,34 @@ export class LLMClassifier implements Classifier {
     this.model = cfg.model || "claude-haiku-4-5";
   }
 
-  async classify(question: string, answer: AnswerResult): Promise<AnswerResult> {
+  async classify(
+    question: string,
+    answer: AnswerResult,
+    sources: SourceNote[],
+  ): Promise<AnswerResult> {
     const cands = candidates(answer);
-    // No candidates → nothing to recalibrate; return unchanged, no API call.
+    // No claim-bearing sentences → nothing to audit; return unchanged, no call.
     if (cands.length === 0) return answer;
 
     const candidateIdx = new Set(cands.map((c) => c.index));
 
     try {
-      const response = await this.call(question, answer, candidateIdx);
+      const response = await this.call(question, sources, cands);
       const parsed = this.parse(response);
       if (parsed === null) return this.failOpen(answer, "no tool call returned");
 
       // Honour only indices we actually sent as candidates, once each.
-      const verdicts = new Map<number, { kind: ClassKind; explanation: string }>();
-      for (const item of parsed) {
-        if (!candidateIdx.has(item.index) || verdicts.has(item.index)) continue;
-        verdicts.set(item.index, { kind: item.kind, explanation: item.explanation });
+      const flags = new Map<number, { kind: ClassKind; explanation: string }>();
+      for (const f of parsed) {
+        if (!candidateIdx.has(f.index) || flags.has(f.index)) continue;
+        // Hard rule: a CITED sentence can't be general knowledge (the citation
+        // proves it's in the notes). Drop stray gk flags on cited sentences.
+        const cited = (answer.sentences[f.index]?.citations.length ?? 0) > 0;
+        if (f.kind === "gk" && cited) continue;
+        flags.set(f.index, { kind: f.kind, explanation: f.explanation });
       }
-      // Unmentioned candidates KEEP their existing flag (the engine's
-      // "inference") rather than being cleared — biasing against under-flagging
-      // when the model omits a verdict. applyClassification leaves any index
-      // without a verdict untouched.
-
       // Don't clobber answer.usage — the answer keeps its own (Opus) usage.
-      return applyClassification(answer, verdicts);
+      return applyClassification(answer, flags);
     } catch (err) {
       return this.failOpen(answer, err instanceof Error ? err.message : String(err));
     }
@@ -300,39 +349,38 @@ export class LLMClassifier implements Classifier {
   /** Make the Claude call. A protected seam so tests can stub the network. */
   protected async call(
     question: string,
-    answer: AnswerResult,
-    candidateIdx: ReadonlySet<number>,
+    sources: SourceNote[],
+    cands: Candidate[],
   ): Promise<Anthropic.Message> {
-    const view = buildAnswerView(answer, candidateIdx);
+    const view = buildView(sources, cands);
     return this.client.messages.create({
       model: this.model,
-      // Each item (index + kind + short explanation) runs ~50-80 output tokens;
-      // a dozen candidates plus headroom fit comfortably in 1200, sized not to
-      // truncate the tool JSON (which would force a fail-open).
-      max_tokens: 3000,
+      // Output is just the flags (index + kind + short explanation); 1500 is
+      // ample headroom and won't truncate the tool JSON (which would fail open).
+      max_tokens: 1500,
       // Disable thinking to stay fast + cheap; no temperature.
       thinking: { type: "disabled" },
       system: SYSTEM_PROMPT,
       tools: [CLASSIFY_TOOL],
-      tool_choice: { type: "tool", name: "submit_classification" },
+      tool_choice: { type: "tool", name: "submit_flags" },
       messages: [
         {
           role: "user",
-          content: `Question: ${question}\n\nAnswer (classify each [?] line):\n${view}`,
+          content: `Question: ${question}\n\n${view}`,
         },
       ],
     });
   }
 
-  /** Pull the `items` array out of the forced tool_use block.
+  /** Pull the `flags` array out of the forced tool_use block.
    *  Returns null if there is no usable tool call. */
-  private parse(response: Anthropic.Message): RawItem[] | null {
+  private parse(response: Anthropic.Message): RawFlag[] | null {
     for (const block of response.content) {
-      if (block.type !== "tool_use" || block.name !== "submit_classification") continue;
-      const input = block.input as { items?: unknown };
-      if (!Array.isArray(input.items)) return null;
-      const out: RawItem[] = [];
-      for (const raw of input.items) {
+      if (block.type !== "tool_use" || block.name !== "submit_flags") continue;
+      const input = block.input as { flags?: unknown };
+      if (!Array.isArray(input.flags)) return null;
+      const out: RawFlag[] = [];
+      for (const raw of input.flags) {
         if (raw && typeof raw === "object") {
           const o = raw as Record<string, unknown>;
           if (
@@ -370,25 +418,19 @@ export class LLMClassifier implements Classifier {
 // Mock classifier — deterministic, network-free (offline + tests).
 // ---------------------------------------------------------------
 
-/** Transitional leads: a candidate that starts with one of these (or is short)
- *  is treated as 'obvious' (cleared). Lowercase, matched at the start. */
-const OBVIOUS_LEADS: readonly string[] = [
-  "in other words",
-  "this",
-  "that",
-  "these",
-  "those",
-  "so ",
-  "so,",
-  "thus",
+/** Application/conclusion leads: a candidate whose lowercased text CONTAINS one
+ *  of these is treated as an `inference` (it applies a concept or draws a
+ *  conclusion). Matched anywhere in the sentence. */
+const INFERENCE_LEADS: readonly string[] = [
+  "this is demonstrating",
+  "is demonstrating",
+  "this shows",
   "therefore",
-  "indeed",
-  "the problem",
-  "how ",
-  "in short",
-  "put differently",
-  "as such",
-  "in turn",
+  "this means",
+  "it follows",
+  "is exactly",
+  "fits the",
+  "is an example of",
 ];
 
 /** Word count of a candidate's trimmed text. */
@@ -397,31 +439,37 @@ function wordCount(text: string): number {
 }
 
 /** Deterministic, network-free classifier. A transparent rule: a candidate is
- *  'obvious' (cleared) when its text is short (< 8 words) OR starts with a
- *  transitional lead; otherwise it's kept as 'inference' with a generic
- *  explanation. Recomputes confidence identically to the LLM path. Used offline
- *  and in tests. */
+ *  flagged `inference` when its lowercased text contains an application/
+ *  conclusion lead AND it is not a short transition (> 4 words); otherwise it is
+ *  left grounded. Clears all candidates first, then sets flags per the rule, and
+ *  recomputes confidence identically to the LLM path. Used offline and in
+ *  tests. */
 export class MockClassifier implements Classifier {
   readonly name = "mock";
 
-  async classify(_question: string, answer: AnswerResult): Promise<AnswerResult> {
+  async classify(
+    _question: string,
+    answer: AnswerResult,
+    _sources: SourceNote[],
+  ): Promise<AnswerResult> {
     const cands = candidates(answer);
     if (cands.length === 0) return answer;
 
-    const verdicts = new Map<number, { kind: ClassKind; explanation: string }>();
+    const candidateIdx = new Set(cands.map((c) => c.index));
+    const flags = new Map<number, { kind: ClassKind; explanation: string }>();
     for (const { index, sentence } of cands) {
       const text = sentence.text.trim();
       const lower = text.toLowerCase();
-      const isObvious =
-        wordCount(text) < 8 || OBVIOUS_LEADS.some((lead) => lower.startsWith(lead));
-      verdicts.set(
-        index,
-        isObvious
-          ? { kind: "obvious", explanation: "" }
-          : { kind: "inference", explanation: "reasoning beyond the notes" },
-      );
+      const isInference =
+        wordCount(text) > 4 && INFERENCE_LEADS.some((lead) => lower.includes(lead));
+      if (isInference) {
+        flags.set(index, {
+          kind: "inference",
+          explanation: "applies a concept to reach a conclusion beyond the notes",
+        });
+      }
     }
-    return applyClassification(answer, verdicts);
+    return applyClassification(answer, flags);
   }
 }
 

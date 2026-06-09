@@ -206,7 +206,12 @@ async function ask(store: VaultStore, question: string, flags: Record<string, st
       model: cfg.classifyModel,
     });
     console.log(`\x1b[2mClassifying with ${classifier.name === "mock" ? "mock" : cfg.classifyModel}…\x1b[0m`);
-    result = await classifier.classify(question, result);
+    const sources = retrieved.map((r) => ({
+      label: lbl(r),
+      title: r.section.title,
+      md: r.section.md,
+    }));
+    result = await classifier.classify(question, result, sources);
   }
   const ms = Date.now() - t0;
 

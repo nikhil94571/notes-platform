@@ -161,7 +161,10 @@ export function loadConfig(): Config {
     // Mirror the answer provider: mock answers ⇒ mock reviewer (network-free).
     reviewProvider: provider,
     classify,
-    classifyModel: process.env.CLASSIFY_MODEL || "claude-haiku-4-5",
+    // Sonnet, not Haiku: this is a nuanced per-sentence judgment (is an uncited
+    // fragment grounded in the notes? is a cited sentence an application leap?).
+    // Haiku over-flags connective fragments; Sonnet handles it cleanly.
+    classifyModel: process.env.CLASSIFY_MODEL || "claude-sonnet-4-6",
     // Mirror the answer provider: mock answers ⇒ mock classifier (network-free).
     classifyProvider: provider,
     decompose,

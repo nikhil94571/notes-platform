@@ -218,7 +218,10 @@ function AnswerBody({ sentences, visibleCount, onOpenCite, selectedKey, streamin
             onOpen={(cite, el) => onOpenCite({ kind: "note", citation: c, siblings: s.citations, key }, el)} />
         );
       });
-    } else if (s.ungrounded) {
+    }
+    // A sentence can be cited AND make an inferential leap (e.g. applying a cited
+    // concept to a novel case) — show the inference/gk marker alongside any chips.
+    if (s.ungrounded) {
       const key = i + ":u";
       chips.push(
         <Chip key={key} cite={{ kind: s.ungrounded, explanation: s.explanation }} selected={selectedKey === key}

@@ -204,7 +204,15 @@ app.post(
     // sentences + recompute confidence BEFORE the optional review, so review
     // runs over the calibrated answer.
     if (cfg.classify) {
-      result = await classifier.classify(body.question, result);
+      const sources = retrieved.map((r) => ({
+        label:
+          r.file.week != null && r.section.cloNum != null
+            ? `W${r.file.week}·C${r.section.cloNum}`
+            : r.section.label,
+        title: r.section.title,
+        md: r.section.md,
+      }));
+      result = await classifier.classify(body.question, result, sources);
     }
     // Strict-review (verification) pass — only when the request opts in.
     if (body.review === true) {
