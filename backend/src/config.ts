@@ -54,6 +54,20 @@ export interface Config {
   /** Provider for the classifier, mirroring the answer provider: mock answers ⇒
    *  mock classifier (network-free). */
   classifyProvider: "anthropic" | "mock";
+  // --- Multi-question decomposition layer ---
+  /** Whether to detect multi-part prompts, split them into per-question search
+   *  queries, retrieve+rerank for each, and union the results. Default ON when
+   *  answering via anthropic with a key; DECOMPOSE=off forces off, on forces on. */
+  decompose: boolean;
+  /** Claude model used for query decomposition (env DECOMPOSE_MODEL). */
+  decomposeModel: string;
+  /** Provider for the decomposer, mirroring the answer provider: anthropic uses
+   *  the LLM decomposer, mock uses the network-free MockDecomposer (offline). */
+  decomposeProvider: "anthropic" | "mock";
+  /** Multi-path: how many sections to keep per subquery before merging (env MULTI_PER_QUERY). */
+  multiPerQuery: number;
+  /** Multi-path: cap on the unioned section count across all subqueries (env MULTI_MAX_TOTAL). */
+  multiMaxTotal: number;
 }
 
 export function loadConfig(): Config {
@@ -116,6 +130,17 @@ export function loadConfig(): Config {
         ? true
         : provider === "anthropic" && hasKey;
 
+  // Decomposition: default ON when answering via anthropic with a key;
+  // DECOMPOSE=off forces off, DECOMPOSE=on forces on (even mock — uses the mock
+  // decomposer so the offline path stays network-free).
+  const decomposeRequested = (process.env.DECOMPOSE || "").toLowerCase();
+  const decompose: boolean =
+    decomposeRequested === "off"
+      ? false
+      : decomposeRequested === "on"
+        ? true
+        : provider === "anthropic" && hasKey;
+
   return {
     port: parseInt(process.env.PORT || "8787", 10),
     provider,
@@ -139,6 +164,12 @@ export function loadConfig(): Config {
     classifyModel: process.env.CLASSIFY_MODEL || "claude-haiku-4-5",
     // Mirror the answer provider: mock answers ⇒ mock classifier (network-free).
     classifyProvider: provider,
+    decompose,
+    decomposeModel: process.env.DECOMPOSE_MODEL || "claude-haiku-4-5",
+    // Mirror the answer provider: mock answers ⇒ mock decomposer (network-free).
+    decomposeProvider: provider,
+    multiPerQuery: parseInt(process.env.MULTI_PER_QUERY || "5", 10),
+    multiMaxTotal: parseInt(process.env.MULTI_MAX_TOTAL || "24", 10),
   };
 }
 

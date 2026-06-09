@@ -6,7 +6,7 @@
      tsx src/cli.ts ingest <file-or-dir> [more...]   # build vault from .md
      tsx src/cli.ts ingest-hps310                     # ingest the HPS310 W4-W11 notes
      tsx src/cli.ts list                              # show vault files + sections
-     tsx src/cli.ts ask "<question>" [--notes-only] [--lexical] [--no-rerank] [--no-classify] [--review] [--mock] [--topk N]
+     tsx src/cli.ts ask "<question>" [--notes-only] [--lexical] [--no-rerank] [--no-decompose] [--no-classify] [--review] [--mock] [--topk N]
    Vault persists to ./data/vault.json.
    ============================================================ */
 
@@ -21,6 +21,7 @@ import { VectorStore } from "./retrieve/vector-store.js";
 import { embedVault } from "./retrieve/vectorize.js";
 import { hybridRetrieve } from "./retrieve/hybrid.js";
 import { createReranker } from "./retrieve/rerank.js";
+import { createDecomposer, isMultiPart, planRetrieve, type Decomposer } from "./retrieve/plan.js";
 import { createAnswerProvider } from "./answer/engine.js";
 import { createReviewer } from "./answer/review.js";
 import { createClassifier } from "./answer/classify.js";
@@ -125,33 +126,69 @@ async function ask(store: VaultStore, question: string, flags: Record<string, st
   });
   const poolSize = doRerank ? cfg.rerankCandidates : topK;
 
+  // Decomposition: on per config unless --no-decompose. Mock answer provider ⇒
+  // mock decomposer so the offline path stays network-free.
+  const doDecompose = cfg.decompose && !flags["no-decompose"];
+  const decomposer: Decomposer = doDecompose
+    ? createDecomposer({
+        provider: flags["mock"] ? "mock" : cfg.decomposeProvider,
+        apiKey: cfg.anthropicApiKey,
+        model: cfg.decomposeModel,
+      })
+    : { name: "off", decompose: async (q: string) => [q] };
+
   const lbl = (r: RetrievedSection) =>
     r.file.week != null && r.section.cloNum != null ? `W${r.file.week}·C${r.section.cloNum}` : r.section.label;
 
   const t0 = Date.now();
-  let pool: RetrievedSection[];
+
+  // retrievePool closes over the configured hybrid/lexical choice + pool size,
+  // so planRetrieve stays pure (it only touches its injected deps). The store
+  // is built once and reused across subqueries.
   let mode_label: string;
+  let retrievePool: (q: string) => Promise<RetrievedSection[]>;
   if (useHybrid) {
     const embedder = buildEmbeddingProvider(cfg, !!flags["mock"]);
     const vectorStore = new VectorStore(EMBEDDINGS_PATH);
-    pool = await hybridRetrieve(question, files, { topK: poolSize, store: vectorStore, embeddingProvider: embedder });
     mode_label = vectorStore.size > 0 ? `hybrid (lexical+${embedder.name})` : "lexical (vector store empty — run `embed`)";
+    retrievePool = (q) =>
+      hybridRetrieve(q, files, { topK: poolSize, store: vectorStore, embeddingProvider: embedder });
   } else {
-    pool = retrieve(question, files, { topK: poolSize });
     mode_label = "lexical";
-  }
-  console.log(`\n\x1b[2mRetrieved ${pool.length} sections via ${mode_label}:\x1b[0m`);
-  for (const r of pool) {
-    console.log(`\x1b[2m   [${lbl(r)}] ${r.section.title}  (score ${r.score.toFixed(2)})\x1b[0m`);
+    retrievePool = (q) => Promise.resolve(retrieve(q, files, { topK: poolSize }));
   }
 
-  // Rerank the wide pool down to top-K (or slice straight through when off).
-  const retrieved = doRerank ? await reranker.rerank(question, pool, { topK, maxK: cfg.rerankMaxK }) : pool.slice(0, topK);
-  if (doRerank) {
-    console.log(
-      `\n\x1b[2mReranked ${pool.length}→${retrieved.length} via ${reranker.name === "mock" ? "mock" : cfg.rerankModel}:\x1b[0m ` +
-        `\x1b[2m${retrieved.map(lbl).join(" ")}\x1b[0m`,
-    );
+  // Multi-part prompts: print the decomposed sub-queries before the retrieval
+  // lines, so the user sees how their pasted exam was split.
+  if (doDecompose && isMultiPart(question)) {
+    const subqueries = await decomposer.decompose(question);
+    if (subqueries.length > 1) {
+      console.log(
+        `\n\x1b[2mDecomposed into ${subqueries.length} queries (via ${decomposer.name === "mock" ? "mock" : cfg.decomposeModel}):\x1b[0m`,
+      );
+      for (const sq of subqueries) console.log(`\x1b[2m   • ${sq}\x1b[0m`);
+    }
+  }
+
+  // planRetrieve runs the single path for normal questions (IDENTICAL to before)
+  // and the multi path for detected multi-part prompts: decompose → per-subquery
+  // retrieve+rerank → union (dedupe + cap).
+  const retrieved = await planRetrieve(question, files, {
+    retrievePool,
+    reranker,
+    decomposer,
+    rerank: doRerank,
+    singleTopK: topK,
+    singleMaxK: cfg.rerankMaxK,
+    multiPerQuery: cfg.multiPerQuery,
+    multiMaxTotal: cfg.multiMaxTotal,
+  });
+  console.log(
+    `\n\x1b[2mRetrieved ${retrieved.length} sections via ${mode_label}` +
+      `${doRerank ? ` + rerank (${reranker.name === "mock" ? "mock" : cfg.rerankModel})` : ""}:\x1b[0m`,
+  );
+  for (const r of retrieved) {
+    console.log(`\x1b[2m   [${lbl(r)}] ${r.section.title}  (score ${r.score.toFixed(2)})\x1b[0m`);
   }
 
   console.log(`\n\x1b[2mAnswering with ${provider.name}…\x1b[0m`);
@@ -258,13 +295,13 @@ async function main(): Promise<void> {
       await embedCmd(store, flags);
       break;
     case "ask":
-      if (!positionals[0]) return console.error('Usage: ask "<question>" [--notes-only] [--lexical] [--no-rerank] [--no-classify] [--review] [--mock] [--topk N]');
+      if (!positionals[0]) return console.error('Usage: ask "<question>" [--notes-only] [--lexical] [--no-rerank] [--no-decompose] [--no-classify] [--review] [--mock] [--topk N]');
       await ask(store, positionals[0], flags);
       break;
     default:
       console.log(
         "Commands: ingest <paths...> | ingest-hps310 | list | embed [--mock] | " +
-          'ask "<question>" [--notes-only] [--lexical] [--no-rerank] [--no-classify] [--review] [--mock] [--topk N]',
+          'ask "<question>" [--notes-only] [--lexical] [--no-rerank] [--no-decompose] [--no-classify] [--review] [--mock] [--topk N]',
       );
   }
 }

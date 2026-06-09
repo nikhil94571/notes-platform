@@ -16,6 +16,7 @@ import { VectorStore } from "../retrieve/vector-store.js";
 import { embedVault } from "../retrieve/vectorize.js";
 import { hybridRetrieve } from "../retrieve/hybrid.js";
 import { createReranker } from "../retrieve/rerank.js";
+import { createDecomposer, planRetrieve, type Decomposer } from "../retrieve/plan.js";
 import { createAnswerProvider } from "../answer/engine.js";
 import { createReviewer } from "../answer/review.js";
 import { createClassifier } from "../answer/classify.js";
@@ -74,6 +75,19 @@ const classifier = createClassifier({
   apiKey: cfg.anthropicApiKey,
   model: cfg.classifyModel,
 });
+
+// Decomposer: splits multi-part prompts into per-question search queries
+// (anthropic ⇒ Haiku LLM decomposer, mock ⇒ MockDecomposer). Built once at
+// boot. When cfg.decompose is off we force the single retrieval path by passing
+// a decomposer that always returns [question] (and planRetrieve's multi path
+// only triggers on a >1 split), so single-question behaviour is identical.
+const decomposer: Decomposer = cfg.decompose
+  ? createDecomposer({
+      provider: cfg.decomposeProvider,
+      apiKey: cfg.anthropicApiKey,
+      model: cfg.decomposeModel,
+    })
+  : { name: "off", decompose: async (q: string) => [q] };
 
 const app = express();
 app.use(cors());
@@ -166,18 +180,25 @@ app.post(
     const mode: AnswerMode = body.mode === "notesOnly" ? "notesOnly" : "full";
     // Retrieve a WIDER pool when reranking, else just the answer's top-K.
     const poolSize = cfg.rerank ? cfg.rerankCandidates : cfg.retrieveTopK;
-    const pool =
+    // retrievePool closes over the configured hybrid/lexical choice + pool size,
+    // so planRetrieve stays pure (it only ever touches its injected deps).
+    const retrievePool = (q: string) =>
       cfg.retriever === "hybrid"
-        ? await hybridRetrieve(body.question, files, {
-            topK: poolSize,
-            store: vectorStore,
-            embeddingProvider,
-          })
-        : retrieve(body.question, files, { topK: poolSize });
-    // Rerank the pool down to top-K (or slice straight through when off).
-    const retrieved = cfg.rerank
-      ? await reranker.rerank(body.question, pool, { topK: cfg.retrieveTopK, maxK: cfg.rerankMaxK })
-      : pool.slice(0, cfg.retrieveTopK);
+        ? hybridRetrieve(q, files, { topK: poolSize, store: vectorStore, embeddingProvider })
+        : Promise.resolve(retrieve(q, files, { topK: poolSize }));
+    // planRetrieve runs the single path for normal questions (IDENTICAL to
+    // before) and the multi path for detected multi-part prompts: decompose →
+    // retrieve+rerank per subquery → union.
+    const retrieved = await planRetrieve(body.question, files, {
+      retrievePool,
+      reranker,
+      decomposer,
+      rerank: cfg.rerank,
+      singleTopK: cfg.retrieveTopK,
+      singleMaxK: cfg.rerankMaxK,
+      multiPerQuery: cfg.multiPerQuery,
+      multiMaxTotal: cfg.multiMaxTotal,
+    });
     let result: ChatResponse = await provider.answer({ question: body.question, retrieved, mode });
     // Inference-classification pass: recalibrate blanket-flagged uncited
     // sentences + recompute confidence BEFORE the optional review, so review
@@ -217,6 +238,9 @@ const server = app.listen(cfg.port, () => {
     `  rerank=${cfg.rerank ? `on (${reranker.name}, ${cfg.rerankModel}, ${cfg.rerankCandidates}→${cfg.retrieveTopK})` : "off"}`,
   );
   console.log(`  classify=${cfg.classify ? `on (${classifier.name}, ${cfg.classifyModel})` : "off"}`);
+  console.log(
+    `  decompose=${cfg.decompose ? `on (${decomposer.name}, ${cfg.decomposeModel}, ${cfg.multiPerQuery}/q→${cfg.multiMaxTotal})` : "off"}`,
+  );
   void embedOnStartup();
 });
 
