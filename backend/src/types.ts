@@ -120,8 +120,13 @@ export interface AnswerSentence {
   text: string;
   /** Note-grounded citations supporting this sentence (may be empty). */
   citations: Citation[];
-  /** If the sentence has no note citation, why: inference vs general knowledge. */
+  /** Set only for SUBSTANTIVE uncited claims (a real reasoning jump or outside
+   *  fact). Trivial/transitional uncited sentences are left unset by the
+   *  classification pass so they don't read as — or count against — grounding. */
   ungrounded?: UngroundedKind;
+  /** For a flagged inference/gk sentence: a one-clause explanation of what is
+   *  being inferred or added and why it goes beyond the notes. */
+  explanation?: string;
 }
 
 export type AnswerMode = "full" | "notesOnly";

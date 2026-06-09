@@ -18,6 +18,7 @@ import { hybridRetrieve } from "../retrieve/hybrid.js";
 import { createReranker } from "../retrieve/rerank.js";
 import { createAnswerProvider } from "../answer/engine.js";
 import { createReviewer } from "../answer/review.js";
+import { createClassifier } from "../answer/classify.js";
 import type {
   IngestRequest,
   IngestResponse,
@@ -63,6 +64,15 @@ const reviewer = createReviewer({
   provider: cfg.reviewProvider,
   apiKey: cfg.anthropicApiKey,
   model: cfg.reviewModel,
+});
+
+// Classifier: provider mirrors the answer provider (anthropic ⇒ Haiku LLM
+// classifier, mock ⇒ MockClassifier). Built once at boot; invoked per-request
+// after the answer (and before any review) when cfg.classify is on.
+const classifier = createClassifier({
+  provider: cfg.classifyProvider,
+  apiKey: cfg.anthropicApiKey,
+  model: cfg.classifyModel,
 });
 
 const app = express();
@@ -168,7 +178,13 @@ app.post(
     const retrieved = cfg.rerank
       ? await reranker.rerank(body.question, pool, { topK: cfg.retrieveTopK, maxK: cfg.rerankMaxK })
       : pool.slice(0, cfg.retrieveTopK);
-    const result: ChatResponse = await provider.answer({ question: body.question, retrieved, mode });
+    let result: ChatResponse = await provider.answer({ question: body.question, retrieved, mode });
+    // Inference-classification pass: recalibrate blanket-flagged uncited
+    // sentences + recompute confidence BEFORE the optional review, so review
+    // runs over the calibrated answer.
+    if (cfg.classify) {
+      result = await classifier.classify(body.question, result);
+    }
     // Strict-review (verification) pass — only when the request opts in.
     if (body.review === true) {
       result.review = await reviewer.review(body.question, result);
@@ -200,6 +216,7 @@ const server = app.listen(cfg.port, () => {
   console.log(
     `  rerank=${cfg.rerank ? `on (${reranker.name}, ${cfg.rerankModel}, ${cfg.rerankCandidates}→${cfg.retrieveTopK})` : "off"}`,
   );
+  console.log(`  classify=${cfg.classify ? `on (${classifier.name}, ${cfg.classifyModel})` : "off"}`);
   void embedOnStartup();
 });
 

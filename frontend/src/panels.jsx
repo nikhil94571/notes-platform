@@ -615,7 +615,7 @@ export function SourcePanel({ cite, inferCite, getClo, onClose, onOpenInReader, 
                 [{inf.kind === "inference" ? "in" : "gk"}]
               </span>
               <div className="se-t">{inf.kind === "inference" ? "Tutor inference" : "General knowledge"}</div>
-              <div className="se-d">{ungroundedExplainer(inf.kind)}</div>
+              <div className="se-d">{ungroundedExplainer(inf.kind, inf.explanation)}</div>
               <div className="se-d" style={{ fontSize: 12, color: "var(--ink-faint)" }}>
                 This claim is <b>not</b> traceable to a sentence in your notes — treat it as reasoning, not source.
               </div>

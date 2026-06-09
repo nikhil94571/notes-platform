@@ -9,10 +9,13 @@
    chip tooltip + SourcePanel show.
    ============================================================ */
 
-export function ungroundedExplainer(kind) {
+export function ungroundedExplainer(kind, explanation) {
+  const lead = kind === "inference" ? "Inference" : "General knowledge";
+  // When the backend's classification pass supplied a specific explanation of
+  // what is being inferred/added, show that; otherwise fall back to generic copy.
+  if (explanation && explanation.trim()) return lead + " — " + explanation.trim();
   if (kind === "inference") {
     return "Inference — this claim is reasoning that goes beyond what your notes state verbatim. Treat it as the tutor's reasoning, not a direct source.";
   }
-  // "gk"
   return "General knowledge — widely accepted background that is not contained in your imported notes.";
 }

@@ -6,7 +6,7 @@
      tsx src/cli.ts ingest <file-or-dir> [more...]   # build vault from .md
      tsx src/cli.ts ingest-hps310                     # ingest the HPS310 W4-W11 notes
      tsx src/cli.ts list                              # show vault files + sections
-     tsx src/cli.ts ask "<question>" [--notes-only] [--lexical] [--no-rerank] [--review] [--mock] [--topk N]
+     tsx src/cli.ts ask "<question>" [--notes-only] [--lexical] [--no-rerank] [--no-classify] [--review] [--mock] [--topk N]
    Vault persists to ./data/vault.json.
    ============================================================ */
 
@@ -23,6 +23,7 @@ import { hybridRetrieve } from "./retrieve/hybrid.js";
 import { createReranker } from "./retrieve/rerank.js";
 import { createAnswerProvider } from "./answer/engine.js";
 import { createReviewer } from "./answer/review.js";
+import { createClassifier } from "./answer/classify.js";
 import type { AnswerMode, RetrievedSection, ReviewVerdict } from "./types.js";
 
 const VAULT_PATH = join(process.cwd(), "data", "vault.json");
@@ -154,7 +155,22 @@ async function ask(store: VaultStore, question: string, flags: Record<string, st
   }
 
   console.log(`\n\x1b[2mAnswering with ${provider.name}…\x1b[0m`);
-  const result = await provider.answer({ question, retrieved, mode });
+  let result = await provider.answer({ question, retrieved, mode });
+
+  // Inference-classification pass: recalibrate blanket-flagged uncited
+  // sentences + recompute confidence, so the per-sentence [inference]/[gk] tags
+  // and printed confidence below reflect the calibrated flags. Mock answer ⇒
+  // mock classifier so the offline path stays network-free. --no-classify skips.
+  const doClassify = cfg.classify && !flags["no-classify"];
+  if (doClassify) {
+    const classifier = createClassifier({
+      provider: flags["mock"] ? "mock" : cfg.classifyProvider,
+      apiKey: cfg.anthropicApiKey,
+      model: cfg.classifyModel,
+    });
+    console.log(`\x1b[2mClassifying with ${classifier.name === "mock" ? "mock" : cfg.classifyModel}…\x1b[0m`);
+    result = await classifier.classify(question, result);
+  }
   const ms = Date.now() - t0;
 
   console.log(`\n\x1b[1mAnswer\x1b[0m (${result.mode}, confidence: ${result.confidence}):\n`);
@@ -242,13 +258,13 @@ async function main(): Promise<void> {
       await embedCmd(store, flags);
       break;
     case "ask":
-      if (!positionals[0]) return console.error('Usage: ask "<question>" [--notes-only] [--lexical] [--no-rerank] [--review] [--mock] [--topk N]');
+      if (!positionals[0]) return console.error('Usage: ask "<question>" [--notes-only] [--lexical] [--no-rerank] [--no-classify] [--review] [--mock] [--topk N]');
       await ask(store, positionals[0], flags);
       break;
     default:
       console.log(
         "Commands: ingest <paths...> | ingest-hps310 | list | embed [--mock] | " +
-          'ask "<question>" [--notes-only] [--lexical] [--no-rerank] [--review] [--mock] [--topk N]',
+          'ask "<question>" [--notes-only] [--lexical] [--no-rerank] [--no-classify] [--review] [--mock] [--topk N]',
       );
   }
 }

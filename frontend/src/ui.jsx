@@ -67,7 +67,7 @@ export function Chip({ cite, selected, onOpen }) {
   const label = isNote ? cite.label : "[" + shortLabel + "]";
   const tip = isNote
     ? { kind: "note", label: cite.label, preview: cite.citedText }
-    : { kind: cite.kind, label: shortLabel, preview: ungroundedExplainer(cite.kind) };
+    : { kind: cite.kind, label: shortLabel, preview: ungroundedExplainer(cite.kind, cite.explanation) };
   return (
     <button
       className={"chip " + cls + (selected ? " sel" : "")}

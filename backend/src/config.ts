@@ -43,6 +43,17 @@ export interface Config {
   /** Provider for the reviewer, mirroring the answer provider: "anthropic" uses
    *  the LLM reviewer, "mock" uses the network-free MockReviewer (offline). */
   reviewProvider: "anthropic" | "mock";
+  // --- Inference-classification (recalibration) layer ---
+  /** Whether to run the post-answer classification pass that reclassifies
+   *  blanket-flagged uncited sentences (obvious vs inference vs gk) and
+   *  recomputes confidence. Default ON when answering via anthropic with a key;
+   *  CLASSIFY=off forces off, CLASSIFY=on forces on (even mock). */
+  classify: boolean;
+  /** Cheap Claude model used for the classification pass (env CLASSIFY_MODEL). */
+  classifyModel: string;
+  /** Provider for the classifier, mirroring the answer provider: mock answers ⇒
+   *  mock classifier (network-free). */
+  classifyProvider: "anthropic" | "mock";
 }
 
 export function loadConfig(): Config {
@@ -94,6 +105,17 @@ export function loadConfig(): Config {
         ? true
         : provider === "anthropic" && hasKey;
 
+  // Classification: default ON when answering via anthropic with a key;
+  // CLASSIFY=off forces off, CLASSIFY=on forces on (even mock — uses the mock
+  // classifier so the offline path stays network-free).
+  const classifyRequested = (process.env.CLASSIFY || "").toLowerCase();
+  const classify: boolean =
+    classifyRequested === "off"
+      ? false
+      : classifyRequested === "on"
+        ? true
+        : provider === "anthropic" && hasKey;
+
   return {
     port: parseInt(process.env.PORT || "8787", 10),
     provider,
@@ -113,6 +135,10 @@ export function loadConfig(): Config {
     reviewModel: process.env.REVIEW_MODEL || "claude-sonnet-4-6",
     // Mirror the answer provider: mock answers ⇒ mock reviewer (network-free).
     reviewProvider: provider,
+    classify,
+    classifyModel: process.env.CLASSIFY_MODEL || "claude-haiku-4-5",
+    // Mirror the answer provider: mock answers ⇒ mock classifier (network-free).
+    classifyProvider: provider,
   };
 }
 
