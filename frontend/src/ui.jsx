@@ -175,6 +175,18 @@ function collectFolderIds(files) {
   return ids;
 }
 
+// Icon + styling rank by DEPTH within the file's selected heading levels:
+// the deepest selected level is the "chunk" (rank 0); each shallower level is a
+// progressively bigger container. With [H1,H2,H3] → H3=chunk, H2=folder, H1=major.
+// Styling follows rank (not leaf-vs-folder), so a bare top-level heading with no
+// children still reads as a major topic — and is still clickable.
+const RANK_ICON = ["section", "folder", "layers"]; // 0 = deepest/chunk → upward
+function nodeRank(node, file) {
+  const levels = file.splitLevels && file.splitLevels.length ? file.splitLevels : [node.level];
+  const idx = levels.indexOf(node.level);
+  return idx < 0 ? 0 : levels.length - 1 - idx;
+}
+
 function NavNodeRow({ node, depth, file, currentCloId, onSelectClo, collapsed, onToggle, q }) {
   const hasChildren = !!(node.children && node.children.length);
   const clickable = node.sectionId != null;
@@ -183,6 +195,9 @@ function NavNodeRow({ node, depth, file, currentCloId, onSelectClo, collapsed, o
   const isActive = clickable && node.sectionId === currentCloId;
   // when searching, only render children that match (keeps the tree tight)
   const kids = (node.children || []).filter(c => navMatches(c, q, file));
+  const rank = Math.min(nodeRank(node, file), 2);
+  // Keep the familiar "C{n}" badge only for CLO-numbered deepest-level chunks.
+  const showCno = rank === 0 && node.cloNum != null;
 
   function activate(e) {
     if (clickable) onSelectClo(node.sectionId);
@@ -192,7 +207,7 @@ function NavNodeRow({ node, depth, file, currentCloId, onSelectClo, collapsed, o
 
   return (
     <div className="nav-node" style={{ "--depth": depth }}>
-      <div className={"nav-row" + (clickable ? " clickable" : " folder") + (isActive ? " active" : "") + (open ? " open" : "")}
+      <div className={"nav-row rank-" + rank + (clickable ? " clickable" : "") + (isActive ? " active" : "") + (open ? " open" : "")}
         role={clickable ? "button" : undefined}
         onClick={activate}>
         {hasChildren
@@ -201,9 +216,9 @@ function NavNodeRow({ node, depth, file, currentCloId, onSelectClo, collapsed, o
               <Icon name="chevron" className="chev" />
             </button>
           : <span className="nav-twisty placeholder" />}
-        {clickable
-          ? <span className="cno">{node.label || (node.cloNum != null ? "C" + node.cloNum : "C?")}</span>
-          : <Icon name="folder" className="nav-folder-ico" />}
+        {showCno
+          ? <span className="cno">C{node.cloNum}</span>
+          : <Icon name={RANK_ICON[rank]} className={"nav-rank-ico r" + rank} />}
         <span className="nav-ttl">{node.title}</span>
         {hasChildren && <span className="nav-count">{countSections(node)}</span>}
       </div>

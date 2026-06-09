@@ -25,6 +25,7 @@ export function Icon({ name, className }) {
     upload:  <><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></>,
     plus:    <><path d="M12 5v14"/><path d="M5 12h14"/></>,
     folder:  <><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></>,
+    section: <><path d="M5 7h14"/><path d="M5 12h14"/><path d="M5 17h9"/></>,
     file:    <><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></>,
     type:    <><path d="M4 7V5h16v2"/><path d="M12 5v14"/><path d="M9 19h6"/></>,
     arrowDown: <path d="M12 5v14m0 0 5-5m-5 5-5-5"/>,

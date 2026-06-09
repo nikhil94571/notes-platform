@@ -842,8 +842,7 @@ body.resizing .resizer-line::after { background: var(--accent); }
   transition: background .12s; cursor: default;
 }
 .nav-row.clickable { cursor: pointer; }
-.nav-row.clickable:hover { background: var(--bg); }
-.nav-row.folder:hover { background: var(--bg); }
+.nav-row:hover { background: var(--bg); }
 .nav-row.active { background: var(--accent-tint); }
 .nav-row.active::before {
   content: ""; position: absolute; left: -8px; top: 7px; bottom: 7px; width: 2px;
@@ -856,16 +855,26 @@ body.resizing .resizer-line::after { background: var(--accent); }
 .nav-twisty .chev { width: 12px; height: 12px; transition: transform .18s; }
 .nav-row.open > .nav-twisty .chev { transform: rotate(90deg); }
 .nav-twisty.placeholder { cursor: default; }
-.nav-folder-ico { width: 13px; height: 13px; color: var(--ink-mute); flex: 0 0 13px; margin-top: 2px; }
+
+/* Per-level glyph: rank 0 = deepest "chunk" (section lines), rank 1 = folder,
+   rank 2 = major topic (layers). Distinct icon per selected heading level. */
+.nav-rank-ico { flex: 0 0 14px; width: 14px; height: 14px; margin-top: 2px; }
+.nav-rank-ico.r0 { color: var(--ink-mute); }
+.nav-rank-ico.r1 { color: var(--accent); }
+.nav-rank-ico.r2 { flex-basis: 15px; width: 15px; height: 15px; color: var(--accent); }
+
 .nav-row .cno {
   font-family: var(--font-mono); font-size: 10px; font-weight: 600;
   color: var(--accent); background: var(--panel-2); border: 1px solid #d3e2d8;
-  border-radius: 5px; padding: 1px 4px; margin-top: 1px; flex: 0 0 auto; min-width: 30px; text-align: center;
+  border-radius: 5px; padding: 1px 4px; margin-top: 1px; flex: 0 0 auto; min-width: 28px; text-align: center;
 }
 .nav-row.active .cno { background: var(--accent); color: #fff; border-color: var(--accent); }
 .nav-row .nav-ttl { font-size: 12.5px; line-height: 1.4; color: var(--ink-soft); flex: 1; min-width: 0; }
-.nav-row.folder .nav-ttl { font-weight: 600; color: var(--ink); }
-.nav-row.active .nav-ttl { color: var(--ink); font-weight: 500; }
+/* Style by depth-rank, NOT by leaf/folder, so a bare major heading still reads big. */
+.nav-row.rank-0 .nav-ttl { font-weight: 400; color: var(--ink-soft); }
+.nav-row.rank-1 .nav-ttl { font-weight: 600; color: var(--ink); }
+.nav-row.rank-2 .nav-ttl { font-weight: 700; color: var(--ink); font-size: 13px; }
+.nav-row.active .nav-ttl { color: var(--ink); font-weight: 600; }
 .nav-row .nav-count { font-family: var(--font-mono); font-size: 9.5px; color: var(--ink-faint); margin-top: 2px; }
 
 /* ---- Provider badge (Tutor header) ---- */
