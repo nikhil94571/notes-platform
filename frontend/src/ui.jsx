@@ -95,7 +95,10 @@ export function confCounts(sentences) {
     if (s.ungrounded === "inference") infer++;
     if (s.ungrounded === "gk") gk++;
   });
-  return { grounded, infer, gk, total: Math.max(claimCount, 1) };
+  // connective = uncited sentences that the classifier judged fine (transitions
+  // / restatements) — neither cited nor flagged as inference/gk.
+  const connective = Math.max(0, claimCount - grounded - infer - gk);
+  return { grounded, infer, gk, connective, total: Math.max(claimCount, 1) };
 }
 const CONF_LABEL = { high: "High", medium: "Medium", low: "Low" };
 
@@ -112,19 +115,26 @@ export function ConfidenceBadge({ level, open, onToggle }) {
 }
 
 export function ConfidenceDetail({ level, reason, sentences }) {
-  const { grounded, infer, gk, total } = confCounts(sentences);
+  const { grounded, infer, gk, connective, total } = confCounts(sentences);
+  const flagged = infer + gk;
+  const sound = Math.max(0, total - flagged); // cited + connective
   const cls = level === "high" ? "high" : level === "medium" ? "med" : "low";
   return (
     <div className={"conf-detail " + cls}>
-      <div className="cd-bar"><span style={{ width: Math.round((grounded / total) * 100) + "%" }} /></div>
+      <div className="cd-bar"><span style={{ width: Math.round((sound / total) * 100) + "%" }} /></div>
       <p className="cd-reason">{reason}</p>
       <div className="cd-factors">
         <div className="cd-factor ok">
-          <Icon name="check" /><span><b>{grounded} of {total}</b> claims grounded in your notes</span>
+          <Icon name="check" /><span><b>{grounded}</b> of {total} cited to your notes</span>
         </div>
+        {connective > 0 && (
+          <div className="cd-factor neutral">
+            <Icon name="quote" /><span><b>{connective}</b> connecting / restating {connective === 1 ? "statement" : "statements"} <i>(no citation needed)</i></span>
+          </div>
+        )}
         {infer > 0 && (
           <div className="cd-factor inf">
-            <span className="cd-glyph">in</span><span><b>{infer}</b> draws on outside reasoning <i>(inference beyond your notes)</i></span>
+            <span className="cd-glyph">in</span><span><b>{infer}</b> {infer === 1 ? "inference" : "inferences"} beyond your notes</span>
           </div>
         )}
         {gk > 0 && (

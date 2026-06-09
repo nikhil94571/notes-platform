@@ -413,13 +413,18 @@ export function ChatPanel({ onOpenCite, selectedKey, onClose, hasSource, provide
   const [retrieved, setRetrieved] = useState([]);
   const [error, setError] = useState(null);
   const bodyRef = useRef(null);
+  const taRef = useRef(null);
   const timers = useRef([]);
+  const [composerOpen, setComposerOpen] = useState(false);
   const busy = phase !== "idle";
 
   const scrollDown = useCallback(() => {
     requestAnimationFrame(() => { if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight; });
   }, []);
-  useEffect(() => { scrollDown(); });
+  // Auto-scroll only when a message is added or the phase changes — NOT on every
+  // render. (Streaming reveal scrolls explicitly below.) This stops a citation
+  // click — which re-renders the panel — from yanking the answer to the bottom.
+  useEffect(() => { scrollDown(); }, [thread.length, phase]);
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
   const after = (ms, fn) => { const t = setTimeout(fn, ms); timers.current.push(t); return t; };
 
@@ -489,20 +494,17 @@ export function ChatPanel({ onOpenCite, selectedKey, onClose, hasSource, provide
         </div>
       </div>
 
-      <div className={"chat-mode" + (notesOnly ? " on" : "")}>
-        <div className="cm-text">
-          <span className="cm-title"><Icon name="book" /> Notes-only mode</span>
-          <span className="cm-desc">{notesOnly ? "your next answer will be drawn only from your notes" : "your next answer may use inference & general knowledge"}</span>
-        </div>
-        <Switch checked={notesOnly} onChange={setNotesOnly} ariaLabel="Notes-only mode" />
-      </div>
-
-      <div className={"chat-mode" + (review ? " on" : "")}>
-        <div className="cm-text">
-          <span className="cm-title"><Icon name="shield" /> Strict review</span>
-          <span className="cm-desc">fact-check each claim against its cited source (slower, +cost)</span>
-        </div>
-        <Switch checked={review} onChange={setReview} ariaLabel="Strict review" />
+      <div className="chat-modes" role="group" aria-label="Answer modes">
+        <button className={"mode-chip" + (notesOnly ? " on" : "")} aria-pressed={notesOnly}
+          onClick={() => setNotesOnly(v => !v)}
+          title="Notes-only: answer drawn only from your notes — no inference or general knowledge">
+          <Icon name="book" /> Notes-only
+        </button>
+        <button className={"mode-chip" + (review ? " on" : "")} aria-pressed={review}
+          onClick={() => setReview(v => !v)}
+          title="Strict review: fact-check each claim against its cited source (slower, +cost)">
+          <Icon name="shield" /> Strict review
+        </button>
       </div>
 
       <div className="panel-body" ref={bodyRef}>
@@ -530,7 +532,7 @@ export function ChatPanel({ onOpenCite, selectedKey, onClose, hasSource, provide
         </div>
       </div>
 
-      {!busy && (
+      {!busy && (composerOpen || thread.length === 0) && (
         <div className="suggests">
           {["Summarise this week's key terms", "Explain the main concept in my notes"].map((s, i) => (
             <button className="suggest" key={i} onClick={() => send(s)}>{s}</button>
@@ -538,17 +540,25 @@ export function ChatPanel({ onOpenCite, selectedKey, onClose, hasSource, provide
         </div>
       )}
 
-      <div className="composer">
-        <div className="composer-box">
-          <textarea rows={1} value={input} placeholder="Ask about your notes…"
-            onChange={(e) => { setInput(e.target.value); e.target.style.height = "auto"; e.target.style.height = Math.min(e.target.scrollHeight, 120) + "px"; }}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input); } }} />
-          <button className="send-btn" disabled={busy || !input.trim()} onClick={() => send(input)} title="Send">
-            <Icon name="send" />
-          </button>
+      {composerOpen ? (
+        <div className="composer">
+          <div className="composer-box">
+            <textarea ref={taRef} rows={1} value={input} placeholder="Ask about your notes…" autoFocus
+              onChange={(e) => { setInput(e.target.value); e.target.style.height = "auto"; e.target.style.height = Math.min(e.target.scrollHeight, 120) + "px"; }}
+              onBlur={() => { if (!input.trim()) setComposerOpen(false); }}
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input); } }} />
+            <button className="send-btn" disabled={busy || !input.trim()} onClick={() => send(input)} title="Send">
+              <Icon name="send" />
+            </button>
+          </div>
+          <div className="composer-hint">{notesOnly ? "Notes-only · stays within your imported notes" : "Every claim is cited · click a chip to see the source"}</div>
         </div>
-        <div className="composer-hint">{notesOnly ? "Notes-only · your next answer stays within your imported notes" : "Every claim is cited · click a chip to see the source"}</div>
-      </div>
+      ) : (
+        // Collapsed: a thin bar that frees vertical space for reading. Click to type.
+        <button className="composer-collapsed" onClick={() => { setComposerOpen(true); requestAnimationFrame(() => taRef.current && taRef.current.focus()); }}>
+          <Icon name="edit" /><span>Ask about your notes…</span><Icon name="send" className="cc-send" />
+        </button>
+      )}
     </section>
   );
 }

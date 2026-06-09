@@ -249,7 +249,7 @@ describe("LLMClassifier parse", () => {
     expect(a.sentences[2]!.ungrounded).toBe("inference");
   });
 
-  it("defaults unmentioned candidates to 'obvious' (cleared)", async () => {
+  it("keeps unmentioned candidates flagged (bias against under-flagging)", async () => {
     // empty index 2 is skipped; only 1 and 3 are candidates. Stub mentions both,
     // so test the default by a stub that omits index 3.
     class PartialStub extends LLMClassifier {
@@ -269,8 +269,9 @@ describe("LLMClassifier parse", () => {
     }
     const a = answer([grounded1, transitional, substantive]); // candidates: 1, 2
     const out = await new PartialStub({ apiKey: "k" }).classify("q", a);
-    expect(out.sentences[1]!.ungrounded).toBeUndefined(); // mentioned obvious
-    expect(out.sentences[2]!.ungrounded).toBeUndefined(); // unmentioned → default obvious
+    expect(out.sentences[1]!.ungrounded).toBeUndefined(); // mentioned obvious → cleared
+    // Unmentioned candidates KEEP their existing flag (bias against under-flagging).
+    expect(out.sentences[2]!.ungrounded).toBe("inference");
   });
 });
 

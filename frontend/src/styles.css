@@ -329,6 +329,32 @@ button { font-family: inherit; cursor: pointer; border: none; background: none; 
 }
 .cd-factor.inf .cd-glyph { background: var(--accent-tint); color: var(--accent-deep); border: 1px solid #b9d3bf; }
 .cd-factor.gk .cd-glyph { background: var(--bg); color: var(--ink-soft); border: 1px dashed #b6bcab; }
+.cd-factor.neutral .ico { color: var(--ink-mute); }
+
+/* Compact answer-mode toggles (replaces the two tall toggle rows). */
+.chat-modes { display: flex; gap: 6px; padding: 7px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.mode-chip {
+  display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-ui);
+  font-size: 11.5px; font-weight: 500; color: var(--ink-soft);
+  background: var(--panel, #fff); border: 1px solid var(--line); border-radius: 999px;
+  padding: 4px 10px; cursor: pointer; transition: background .12s, border-color .12s, color .12s;
+}
+.mode-chip .ico { width: 12px; height: 12px; color: var(--ink-mute); }
+.mode-chip:hover { border-color: var(--hl-ring); }
+.mode-chip.on { background: var(--accent-tint); border-color: #b9d3bf; color: var(--accent-deep); }
+.mode-chip.on .ico { color: var(--accent); }
+
+/* Collapsed composer — a thin pill that frees vertical reading space. */
+.composer-collapsed {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 8px;
+  margin: 10px 14px 14px; padding: 9px 14px; border: 1px solid var(--line);
+  border-radius: 999px; background: var(--panel, #fff); color: var(--ink-faint);
+  font-family: var(--font-ui); font-size: 13px; cursor: text; text-align: left;
+}
+.composer-collapsed:hover { border-color: var(--hl-ring); }
+.composer-collapsed .ico { width: 14px; height: 14px; color: var(--ink-mute); flex: 0 0 14px; }
+.composer-collapsed span { flex: 1; }
+.composer-collapsed .cc-send { color: var(--accent); }
 
 /* inline code in prose / answers */
 .md-code {

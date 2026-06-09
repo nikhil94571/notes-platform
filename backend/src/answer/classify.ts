@@ -169,16 +169,31 @@ export function applyClassification(
 // ---------------------------------------------------------------
 
 const SYSTEM_PROMPT =
-  "You are grading which uncited sentences in a tutor's answer are genuine " +
-  "inferences/outside knowledge versus trivial. Sentences tagged [G] are " +
-  "grounded in cited notes — context only. For each [?] sentence classify: " +
-  "'obvious' = a transition, restatement, or claim that obviously follows from " +
-  "the grounded material (NO flag needed); 'inference' = a real reasoning step " +
-  "or conclusion beyond what the notes state; 'gk' = a fact/detail from general " +
-  "knowledge not in the notes. BE CONSERVATIVE: most connective/obvious " +
-  "statements are 'obvious'; reserve 'inference'/'gk' for actual reasoning jumps " +
-  "or outside facts. For 'inference'/'gk' give a one-clause explanation of what " +
-  "is added and why it's beyond the notes; for 'obvious' the explanation is empty.";
+  "You are auditing a tutor's answer to separate genuine inferences and outside " +
+  "knowledge from trivial connective text. Each sentence is tagged [G] (grounded " +
+  "in cited notes — treat as established context) or [?index] (uncited — you must " +
+  "classify it).\n\n" +
+  "The test for each [?] sentence: could a reader fully justify it using ONLY the " +
+  "cited [G] material?\n" +
+  "- 'obvious' — a pure transition or signpost ('The problem this creates', 'How it " +
+  "is solved'), or a restatement/summary/direct logical consequence of nearby [G] " +
+  "content. It introduces NO new facts, methods, named concepts, or examples.\n" +
+  "- 'inference' — a genuine reasoning step, synthesis, or conclusion that goes " +
+  "beyond what the notes state (it follows by reasoning, but the reader could not " +
+  "get it from the notes alone).\n" +
+  "- 'gk' — a fact, method, named concept, example, or detail drawn from general/" +
+  "outside knowledge that is NOT in the notes (e.g. applying a statistical " +
+  "technique, naming a study, theory, or term, or stating background the notes " +
+  "do not contain).\n\n" +
+  "Flag substantive uncited content. If a [?] sentence asserts facts, methods, " +
+  "named concepts, examples, or conclusions not present in the [G] material, it is " +
+  "'inference' or 'gk' — do NOT mark it 'obvious' just because it reads " +
+  "authoritatively or fluently. Reserve 'obvious' strictly for transitions and " +
+  "restatements of the cited content. When a passage signals it is going beyond the " +
+  "notes (e.g. 'this goes beyond the documents', 'your notes don't cover…'), the " +
+  "substantive sentences in it are 'inference' or 'gk', not 'obvious'.\n\n" +
+  "For 'inference'/'gk' give a one-clause explanation of what is added and why it's " +
+  "beyond the notes; for 'obvious' leave the explanation empty.";
 
 /** Tool the model is forced to call, giving us reliable structured output. */
 const CLASSIFY_TOOL: Anthropic.Tool = {
@@ -270,14 +285,10 @@ export class LLMClassifier implements Classifier {
         if (!candidateIdx.has(item.index) || verdicts.has(item.index)) continue;
         verdicts.set(item.index, { kind: item.kind, explanation: item.explanation });
       }
-      // Unmentioned candidates default to 'obvious' (clear the flag) — this is
-      // closer to the desired calibration: the engine over-flags, so the
-      // conservative-to-the-skill default is to clear, not keep.
-      for (const c of cands) {
-        if (!verdicts.has(c.index)) {
-          verdicts.set(c.index, { kind: "obvious", explanation: "" });
-        }
-      }
+      // Unmentioned candidates KEEP their existing flag (the engine's
+      // "inference") rather than being cleared — biasing against under-flagging
+      // when the model omits a verdict. applyClassification leaves any index
+      // without a verdict untouched.
 
       // Don't clobber answer.usage — the answer keeps its own (Opus) usage.
       return applyClassification(answer, verdicts);
