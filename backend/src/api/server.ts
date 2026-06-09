@@ -17,6 +17,7 @@ import { embedVault } from "../retrieve/vectorize.js";
 import { hybridRetrieve } from "../retrieve/hybrid.js";
 import { createReranker } from "../retrieve/rerank.js";
 import { createAnswerProvider } from "../answer/engine.js";
+import { createReviewer } from "../answer/review.js";
 import type {
   IngestRequest,
   IngestResponse,
@@ -53,6 +54,15 @@ const reranker = createReranker({
   provider: cfg.provider,
   apiKey: cfg.anthropicApiKey,
   model: cfg.rerankModel,
+});
+
+// Reviewer: provider mirrors the answer provider (anthropic ⇒ Sonnet LLM
+// reviewer, mock ⇒ MockReviewer). Built once at boot; only invoked per-request
+// when the chat body sets `review: true`.
+const reviewer = createReviewer({
+  provider: cfg.reviewProvider,
+  apiKey: cfg.anthropicApiKey,
+  model: cfg.reviewModel,
 });
 
 const app = express();
@@ -159,6 +169,10 @@ app.post(
       ? await reranker.rerank(body.question, pool, { topK: cfg.retrieveTopK, maxK: cfg.rerankMaxK })
       : pool.slice(0, cfg.retrieveTopK);
     const result: ChatResponse = await provider.answer({ question: body.question, retrieved, mode });
+    // Strict-review (verification) pass — only when the request opts in.
+    if (body.review === true) {
+      result.review = await reviewer.review(body.question, result);
+    }
     res.json(result);
   }),
 );

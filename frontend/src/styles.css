@@ -755,6 +755,76 @@ body.resizing .resizer-line::after { background: var(--accent); }
   color: var(--accent-deep); background: var(--accent-tint); border: 1px solid #cfe0d4; border-radius: 5px; padding: 2px 6px;
 }
 .notes-only-tag .ico { width: 11px; height: 11px; }
+.notes-only-tag.review { color: var(--accent-700); background: var(--accent-tint2); border-color: #cfe0d4; }
+
+/* ============ STRICT REVIEW — verdict markers, footer badge, details ============ */
+
+/* per-sentence verdict marker (✓ subtle · ~ amber · ⚠ red) */
+.verdict {
+  display: inline-flex; align-items: center; justify-content: center;
+  font-family: var(--font-ui); font-size: 11px; font-weight: 700; line-height: 1;
+  vertical-align: 0.06em; margin: 0 1px 0 2px; cursor: default; user-select: none;
+  border-radius: 5px; min-width: 15px; height: 15px; padding: 0 2px;
+  transition: box-shadow .14s;
+}
+.verdict:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--panel-2), 0 0 0 4px var(--hl-ring); }
+/* supported: very subtle — a faint green tick, no pill fill */
+.verdict.supported { color: var(--accent); background: transparent; font-weight: 600; opacity: 0.7; }
+.verdict.supported:hover { opacity: 1; }
+/* partial: clearly visible amber pill */
+.verdict.partial {
+  color: #7a5a18; background: #f6ecd6; border: 1px solid #e2cd9d;
+}
+/* unsupported: clearly visible red pill */
+.verdict.unsupported {
+  color: #fff; background: var(--low); border: 1px solid var(--low);
+}
+
+/* footer review badge (sits beside the confidence badge) */
+.review-badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-family: var(--font-ui); font-size: 12px; font-weight: 600;
+  padding: 6px 9px 6px 9px; border-radius: 9px; border: 1px solid var(--line);
+  color: var(--ink); background: var(--panel);
+  transition: background .14s, border-color .14s, box-shadow .14s;
+}
+.review-badge:hover { background: var(--bg); }
+.review-badge .ico { width: 14px; height: 14px; }
+.review-badge.ok { color: var(--accent-deep); border-color: #cfe0d4; }
+.review-badge.ok .ico { color: var(--accent); }
+.review-badge.ok.open { background: var(--accent-tint2); }
+.review-badge.warn { color: #7a5a18; border-color: #e2cd9d; }
+.review-badge.warn .ico { color: var(--warn); }
+.review-badge.warn.open { background: #faf3e2; }
+.review-badge .rb-count {
+  font-family: var(--font-mono); font-size: 10px; font-weight: 600;
+  padding: 1px 5px; border-radius: 6px; background: var(--bg); border: 1px solid var(--line);
+}
+.review-badge.ok .rb-count { background: var(--accent-tint); border-color: #cfe0d4; color: var(--accent-deep); }
+.review-badge.warn .rb-count { background: #f6ecd6; border-color: #e2cd9d; color: #7a5a18; }
+.review-badge .rb-chev { width: 13px; height: 13px; color: var(--ink-mute); transition: transform .18s; transform: rotate(90deg); }
+.review-badge.open .rb-chev { transform: rotate(-90deg); }
+
+/* expandable review details */
+.review-detail {
+  margin-top: 10px; padding: 13px 14px; border-radius: 10px;
+  background: var(--panel); border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  animation: confIn .2s ease-out;
+}
+.review-detail.warn { border-left-color: var(--warn); }
+.review-detail .rd-summary { font-family: var(--font-ui); font-size: 12.5px; line-height: 1.5; color: var(--ink); margin-bottom: 11px; }
+.review-detail .rd-list { display: flex; flex-direction: column; gap: 9px; }
+.review-detail .rd-item { display: flex; align-items: flex-start; gap: 8px; font-family: var(--font-ui); font-size: 12px; line-height: 1.45; color: var(--ink-soft); }
+.review-detail .rd-item .verdict { margin-top: 1px; flex: 0 0 auto; }
+.review-detail .rd-body { min-width: 0; }
+.review-detail .rd-claim { color: var(--ink); font-family: var(--font-read); font-size: 13px; line-height: 1.5; }
+.review-detail .rd-note { margin-top: 2px; color: var(--ink-mute); }
+.review-detail .rd-note b { color: var(--ink-soft); font-weight: 600; }
+.review-detail .rd-foot {
+  margin-top: 11px; padding-top: 9px; border-top: 1px solid var(--line-soft);
+  font-family: var(--font-mono); font-size: 10px; color: var(--ink-faint);
+}
 .hidden-note {
   display: flex; align-items: center; gap: 7px; margin-top: 10px; padding: 8px 10px;
   font-family: var(--font-ui); font-size: 11.5px; color: var(--ink-mute);

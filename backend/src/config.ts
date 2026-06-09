@@ -36,6 +36,13 @@ export interface Config {
    *  floor is retrieveTopK; the reranker grows toward this cap to include all
    *  top-tier (5/5) sections when a question has many strong sources. */
   rerankMaxK: number;
+  // --- Strict-review (verification) layer ---
+  /** Cheaper Claude model used for the strict-review pass (env REVIEW_MODEL).
+   *  There is no global on/off — review runs per-request via the `review` flag. */
+  reviewModel: string;
+  /** Provider for the reviewer, mirroring the answer provider: "anthropic" uses
+   *  the LLM reviewer, "mock" uses the network-free MockReviewer (offline). */
+  reviewProvider: "anthropic" | "mock";
 }
 
 export function loadConfig(): Config {
@@ -103,6 +110,9 @@ export function loadConfig(): Config {
     rerankModel: process.env.RERANK_MODEL || "claude-haiku-4-5",
     rerankCandidates: parseInt(process.env.RERANK_CANDIDATES || "16", 10),
     rerankMaxK: parseInt(process.env.RERANK_MAX_K || "12", 10),
+    reviewModel: process.env.REVIEW_MODEL || "claude-sonnet-4-6",
+    // Mirror the answer provider: mock answers ⇒ mock reviewer (network-free).
+    reviewProvider: provider,
   };
 }
 

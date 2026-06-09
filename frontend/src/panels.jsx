@@ -130,7 +130,24 @@ export function NotesReader({ file, activeCloId, scrollTick, onActiveClo, editin
 // Each sentence renders its text (inline md) + one chip per citation,
 // or a single inference/gk chip when ungrounded.
 
-function AnswerBody({ sentences, visibleCount, onOpenCite, selectedKey, streaming }) {
+// Small per-sentence verdict marker. Supported is kept very subtle; partial and
+// unsupported are clearly visible. The reviewer's note is surfaced via title
+// (tooltip) and aria-label.
+const VERDICT_GLYPH = { supported: "✓", partial: "~", unsupported: "⚠" };
+const VERDICT_WORD = { supported: "Supported", partial: "Partially supported", unsupported: "Unsupported" };
+function VerdictMark({ verdict }) {
+  if (!verdict) return null;
+  const v = verdict.verdict;
+  const title = VERDICT_WORD[v] + (verdict.note ? " — " + verdict.note : "");
+  return (
+    <span className={"verdict " + v} role="img" tabIndex={0}
+      title={title} aria-label={"Review: " + title}>
+      {VERDICT_GLYPH[v] || ""}
+    </span>
+  );
+}
+
+function AnswerBody({ sentences, visibleCount, onOpenCite, selectedKey, streaming, verdictByIndex }) {
   return (
     <div className="answer">
       {sentences.slice(0, visibleCount).map((s, i) => {
@@ -151,10 +168,12 @@ function AnswerBody({ sentences, visibleCount, onOpenCite, selectedKey, streamin
               onOpen={(cite, el) => onOpenCite({ kind: s.ungrounded, key }, el)} />
           );
         }
+        const verdict = verdictByIndex ? verdictByIndex[i] : null;
         return (
           <span className="a-sent" key={i}>
             {renderInline(s.text)}
             {chips}
+            <VerdictMark verdict={verdict} />
             {streaming && isLast && <span className="stream-caret" />}
             {" "}
           </span>
@@ -168,22 +187,93 @@ function countNoteCitations(sentences) {
   return sentences.reduce((n, s) => n + ((s.citations && s.citations.length) || 0), 0);
 }
 
+// Map review.sentences[] (which carry an `index` into answer.sentences) into a
+// lookup keyed by that index. Tolerates an undefined review.
+function verdictMap(review) {
+  if (!review || !Array.isArray(review.sentences)) return null;
+  const m = {};
+  review.sentences.forEach(v => { if (v && typeof v.index === "number") m[v.index] = v; });
+  return m;
+}
+
+// Footer badge near the confidence/sources line. Green when every reviewed
+// claim is supported; amber when any are partial/unsupported.
+function ReviewBadge({ review, open, onToggle }) {
+  const allOk = review.supported === review.total;
+  const modelShort = review.model ? review.model.replace(/^claude-/, "").replace(/-\d{8}$/, "") : "";
+  const cost = review.usage && typeof review.usage.estimatedCostUsd === "number"
+    ? " · $" + review.usage.estimatedCostUsd.toFixed(4) : "";
+  const title = (review.summary || "") + (modelShort ? " · reviewed by " + (review.model) : "") + (cost ? cost : "");
+  return (
+    <button className={"review-badge " + (allOk ? "ok" : "warn") + (open ? " open" : "")}
+      onClick={onToggle} aria-expanded={open} title={title}>
+      <Icon name={allOk ? "shield" : "alert"} />
+      <span className="rb-lvl">{allOk ? "Reviewed" : "Reviewed · check flags"}</span>
+      <span className="rb-count">{review.supported}/{review.total} verified</span>
+      <Icon name="chevron" className="rb-chev" />
+    </button>
+  );
+}
+
+// Expandable details listing each flagged (partial/unsupported) claim + note,
+// mirroring ConfidenceDetail.
+function ReviewDetail({ review, sentences }) {
+  const allOk = review.supported === review.total;
+  const flagged = (review.sentences || []).filter(v => v.verdict !== "supported");
+  return (
+    <div className={"review-detail " + (allOk ? "ok" : "warn")}>
+      <p className="rd-summary">{review.summary}</p>
+      {flagged.length === 0 ? (
+        <div className="rd-item ok">
+          <span className="verdict supported">✓</span>
+          <span>All {review.total} reviewed {review.total === 1 ? "claim was" : "claims were"} fully supported by their cited source.</span>
+        </div>
+      ) : (
+        <div className="rd-list">
+          {flagged.map((v, k) => {
+            const s = sentences[v.index];
+            return (
+              <div className={"rd-item " + v.verdict} key={k}>
+                <span className={"verdict " + v.verdict}>{VERDICT_GLYPH[v.verdict]}</span>
+                <div className="rd-body">
+                  <div className="rd-claim">{s ? s.text : "(claim " + v.index + ")"}</div>
+                  <div className="rd-note"><b>{VERDICT_WORD[v.verdict]}</b> — {v.note}</div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <div className="rd-foot">
+        Reviewed by {review.model}
+        {review.usage && typeof review.usage.estimatedCostUsd === "number" && (
+          <> · ${review.usage.estimatedCostUsd.toFixed(4)}</>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function TutorMessage({ msg, onOpenCite, selectedKey }) {
   const [confOpen, setConfOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
   const notesOnly = msg.mode === "notesOnly";
   const visible = msg._visible == null ? msg.sentences.length : msg._visible;
   const streaming = msg._streaming;
   const done = !streaming;
+  const review = msg.review;
+  const verdictByIndex = verdictMap(review);
   return (
     <div className="msg">
       <div className="msg-row">
         <span className="msg-ava tutor">AI</span>
         <span className="msg-who">Tutor</span>
         {notesOnly && <span className="notes-only-tag" title="This answer was generated in notes-only mode"><Icon name="book" /> notes-only</span>}
+        {review && <span className="notes-only-tag review" title="Each claim was fact-checked against its cited source"><Icon name="shield" /> reviewed</span>}
       </div>
       <div className="bubble-tutor">
         <AnswerBody sentences={msg.sentences} visibleCount={visible} streaming={streaming}
-          onOpenCite={onOpenCite} selectedKey={selectedKey} />
+          onOpenCite={onOpenCite} selectedKey={selectedKey} verdictByIndex={done ? verdictByIndex : null} />
         {done && notesOnly && msg.boundary && (
           <div className="answer-boundary"><Icon name="book" /> {msg.boundary}</div>
         )}
@@ -191,12 +281,14 @@ function TutorMessage({ msg, onOpenCite, selectedKey }) {
           <>
             <div className="answer-foot">
               <ConfidenceBadge level={msg.confidence} open={confOpen} onToggle={() => setConfOpen(v => !v)} />
+              {review && <ReviewBadge review={review} open={reviewOpen} onToggle={() => setReviewOpen(v => !v)} />}
               <span className="src-count">
                 {msg.sources} cited {msg.sources === 1 ? "note" : "notes"} · {countNoteCitations(msg.sentences)} citations
                 {msg.usage && <span className="msg-cost" title={"Model: " + msg.usage.model + " · in " + msg.usage.inputTokens + " / out " + msg.usage.outputTokens + " tokens"}> · ${msg.usage.estimatedCostUsd.toFixed(4)}</span>}
               </span>
             </div>
             {confOpen && <ConfidenceDetail level={msg.confidence} reason={msg.reason} sentences={msg.sentences} />}
+            {reviewOpen && review && <ReviewDetail review={review} sentences={msg.sentences} />}
           </>
         )}
       </div>
@@ -205,10 +297,11 @@ function TutorMessage({ msg, onOpenCite, selectedKey }) {
 }
 
 // retrieved entries are { label, title }
-function Thinking({ phase, retrieved, notesOnly }) {
+function Thinking({ phase, retrieved, notesOnly, review }) {
+  const composing = phase === "thinking" || phase === "reviewing";
   return (
     <div className="msg">
-      <div className="msg-row"><span className="msg-ava tutor">AI</span><span className="msg-who">Tutor</span>{notesOnly && <span className="notes-only-tag"><Icon name="book" /> notes-only</span>}</div>
+      <div className="msg-row"><span className="msg-ava tutor">AI</span><span className="msg-who">Tutor</span>{notesOnly && <span className="notes-only-tag"><Icon name="book" /> notes-only</span>}{review && <span className="notes-only-tag review"><Icon name="shield" /> strict review</span>}</div>
       <div className="bubble-tutor">
         <div className="thinking">
           <div className="think-line">
@@ -223,8 +316,8 @@ function Thinking({ phase, retrieved, notesOnly }) {
               </span>
             ))}
           </div>
-          {phase === "thinking" && (
-            <div className="think-line"><span className="spin" /> {notesOnly ? "Composing a notes-only answer" : "Composing a grounded answer"}<span className="dots"><span>.</span><span>.</span><span>.</span></span></div>
+          {composing && (
+            <div className="think-line"><span className="spin" /> {review ? "Composing & reviewing each claim" : notesOnly ? "Composing a notes-only answer" : "Composing a grounded answer"}<span className="dots"><span>.</span><span>.</span><span>.</span></span></div>
           )}
         </div>
       </div>
@@ -254,7 +347,9 @@ export function ChatPanel({ onOpenCite, selectedKey, onClose, hasSource, provide
   const [phase, setPhase] = useState("idle"); // idle | retrieving | thinking
   const [input, setInput] = useState("");
   const [notesOnly, setNotesOnly] = useState(false);
+  const [review, setReview] = useState(false);
   const [pendingMode, setPendingMode] = useState("full");
+  const [pendingReview, setPendingReview] = useState(false);
   const [retrieved, setRetrieved] = useState([]);
   const [error, setError] = useState(null);
   const bodyRef = useRef(null);
@@ -272,6 +367,7 @@ export function ChatPanel({ onOpenCite, selectedKey, onClose, hasSource, provide
     if (busy || !text.trim()) return;
     const mode = notesOnly ? "notesOnly" : "full";
     setPendingMode(mode);
+    setPendingReview(review);
     setError(null);
     setRetrieved([]);
     setInput("");
@@ -280,11 +376,11 @@ export function ChatPanel({ onOpenCite, selectedKey, onClose, hasSource, provide
     scrollDown();
 
     try {
-      const result = await chatApi({ question: text.trim(), mode });
+      const result = await chatApi({ question: text.trim(), mode, review });
       // surface retrieved list for the "found N notes" UI, then a brief
-      // "composing" beat before revealing the answer (mirrors the prototype).
+      // "composing"/"reviewing" beat before revealing the answer (mirrors the prototype).
       setRetrieved(result.retrieved || []);
-      setPhase("thinking");
+      setPhase(review ? "reviewing" : "thinking");
       scrollDown();
       after(650, () => {
         setPhase("idle");
@@ -296,6 +392,7 @@ export function ChatPanel({ onOpenCite, selectedKey, onClose, hasSource, provide
           boundary: result.boundary,
           sources: result.sources,
           usage: result.usage,
+          review: result.review,
           _visible: 0, _streaming: true,
         };
         setThread(t => [...t, base]);
@@ -340,6 +437,14 @@ export function ChatPanel({ onOpenCite, selectedKey, onClose, hasSource, provide
         <Switch checked={notesOnly} onChange={setNotesOnly} ariaLabel="Notes-only mode" />
       </div>
 
+      <div className={"chat-mode" + (review ? " on" : "")}>
+        <div className="cm-text">
+          <span className="cm-title"><Icon name="shield" /> Strict review</span>
+          <span className="cm-desc">fact-check each claim against its cited source (slower, +cost)</span>
+        </div>
+        <Switch checked={review} onChange={setReview} ariaLabel="Strict review" />
+      </div>
+
       <div className="panel-body" ref={bodyRef}>
         <div className="chat-body">
           {thread.length === 0 && !busy && !error && (
@@ -354,7 +459,7 @@ export function ChatPanel({ onOpenCite, selectedKey, onClose, hasSource, provide
               ? <div className="msg" key={i}><div className="bubble-user">{m.text}</div></div>
               : <TutorMessage key={i} msg={m} onOpenCite={onOpenCite} selectedKey={selectedKey} />
           ))}
-          {busy && <Thinking phase={phase} retrieved={retrieved} notesOnly={pendingMode === "notesOnly"} />}
+          {busy && <Thinking phase={phase} retrieved={retrieved} notesOnly={pendingMode === "notesOnly"} review={pendingReview} />}
           {error && (
             <div className="msg">
               <div className="bubble-tutor" style={{ borderColor: "var(--bad, #B0593F)" }}>

@@ -142,6 +142,41 @@ export interface AnswerResult {
   retrieved: Array<{ label: string; title: string }>;
   /** Token usage + estimated cost, when available (real provider only). */
   usage?: AnswerUsage;
+  /** Present when strict-review mode ran a verification pass over this answer. */
+  review?: ReviewResult;
+}
+
+// ---------------------------------------------------------------
+// Strict review — a verification pass over a generated answer.
+// Mirrors the /hps310 skill's "verify" stage: each claim is checked
+// against its cited source (does the quote actually support it?) and
+// for factual soundness. Runs only when the user enables review mode.
+// ---------------------------------------------------------------
+
+export type ReviewVerdict = "supported" | "partial" | "unsupported";
+
+/** Verdict for one answer sentence. */
+export interface SentenceReview {
+  /** Index into AnswerResult.sentences. */
+  index: number;
+  verdict: ReviewVerdict;
+  /** Brief reviewer note (why partial/unsupported; empty when clean). */
+  note: string;
+}
+
+export interface ReviewResult {
+  /** Model that performed the review. */
+  model: string;
+  /** Per-sentence verdicts (claim-bearing sentences). */
+  sentences: SentenceReview[];
+  /** Count of sentences judged fully supported. */
+  supported: number;
+  /** Count of claim-bearing sentences reviewed. */
+  total: number;
+  /** One-line overall assessment. */
+  summary: string;
+  /** Token usage + estimated cost of the review pass. */
+  usage?: AnswerUsage;
 }
 
 export interface AnswerUsage {
@@ -210,6 +245,8 @@ export interface ChatRequest {
   /** Restrict retrieval to these file ids; omit/empty = whole vault. */
   fileIds?: string[];
   mode?: AnswerMode;
+  /** When true, run a strict verification pass over the answer. */
+  review?: boolean;
 }
 
 export type ChatResponse = AnswerResult;

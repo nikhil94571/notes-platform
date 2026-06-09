@@ -30,6 +30,8 @@ export function Icon({ name, className }) {
     type:    <><path d="M4 7V5h16v2"/><path d="M12 5v14"/><path d="M9 19h6"/></>,
     arrowDown: <path d="M12 5v14m0 0 5-5m-5 5-5-5"/>,
     grip:    <><circle cx="9" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="18" r="1"/></>,
+    shield:  <><path d="M12 3 5 6v5c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6z"/><path d="m9 12 2 2 4-4"/></>,
+    alert:   <><path d="M12 4 3 19h18z"/><path d="M12 10v4"/><path d="M12 17h.01"/></>,
   }[name];
   return (
     <svg className={"ico " + (className || "")} viewBox="0 0 24 24" fill="none"

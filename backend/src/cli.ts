@@ -6,7 +6,7 @@
      tsx src/cli.ts ingest <file-or-dir> [more...]   # build vault from .md
      tsx src/cli.ts ingest-hps310                     # ingest the HPS310 W4-W11 notes
      tsx src/cli.ts list                              # show vault files + sections
-     tsx src/cli.ts ask "<question>" [--notes-only] [--lexical] [--no-rerank] [--mock] [--topk N]
+     tsx src/cli.ts ask "<question>" [--notes-only] [--lexical] [--no-rerank] [--review] [--mock] [--topk N]
    Vault persists to ./data/vault.json.
    ============================================================ */
 
@@ -22,7 +22,8 @@ import { embedVault } from "./retrieve/vectorize.js";
 import { hybridRetrieve } from "./retrieve/hybrid.js";
 import { createReranker } from "./retrieve/rerank.js";
 import { createAnswerProvider } from "./answer/engine.js";
-import type { AnswerMode, RetrievedSection } from "./types.js";
+import { createReviewer } from "./answer/review.js";
+import type { AnswerMode, RetrievedSection, ReviewVerdict } from "./types.js";
 
 const VAULT_PATH = join(process.cwd(), "data", "vault.json");
 const EMBEDDINGS_PATH = join(process.cwd(), "data", "embeddings.json");
@@ -173,6 +174,36 @@ async function ask(store: VaultStore, question: string, flags: Record<string, st
         ` • \x1b[1m\x1b[32m$${u.estimatedCostUsd.toFixed(4)}\x1b[0m\x1b[2m / message (${u.model})\x1b[0m`,
     );
   }
+
+  // Strict-review pass: fact-check each claim against its cited source. Mock
+  // answer ⇒ mock reviewer so the offline path stays network-free.
+  if (flags["review"]) {
+    const reviewer = createReviewer({
+      provider: flags["mock"] ? "mock" : cfg.reviewProvider,
+      apiKey: cfg.anthropicApiKey,
+      model: cfg.reviewModel,
+    });
+    console.log(`\n\x1b[2mReviewing with ${reviewer.name === "mock" ? "mock" : cfg.reviewModel}…\x1b[0m`);
+    const review = await reviewer.review(question, result);
+    const mark: Record<ReviewVerdict, string> = {
+      supported: "\x1b[32m✓ supported\x1b[0m",
+      partial: "\x1b[33m~ partial\x1b[0m",
+      unsupported: "\x1b[31m⚠ unsupported\x1b[0m",
+    };
+    console.log(`\n\x1b[1mReview\x1b[0m (${review.supported}/${review.total} supported):\n`);
+    for (const s of review.sentences) {
+      const claim = result.sentences[s.index]?.text ?? "(unknown)";
+      const note = s.note ? ` \x1b[2m— ${s.note}\x1b[0m` : "";
+      console.log(`  ${mark[s.verdict]}  ${claim}${note}`);
+    }
+    console.log(`\n\x1b[2m${review.summary}\x1b[0m`);
+    if (review.usage) {
+      console.log(
+        `\x1b[2mReview tokens: in=${review.usage.inputTokens} out=${review.usage.outputTokens}` +
+          ` • \x1b[1m\x1b[32m$${review.usage.estimatedCostUsd.toFixed(4)}\x1b[0m\x1b[2m (${review.usage.model})\x1b[0m`,
+      );
+    }
+  }
 }
 
 function parseFlags(args: string[]): { positionals: string[]; flags: Record<string, string | boolean> } {
@@ -211,13 +242,13 @@ async function main(): Promise<void> {
       await embedCmd(store, flags);
       break;
     case "ask":
-      if (!positionals[0]) return console.error('Usage: ask "<question>" [--notes-only] [--lexical] [--no-rerank] [--mock] [--topk N]');
+      if (!positionals[0]) return console.error('Usage: ask "<question>" [--notes-only] [--lexical] [--no-rerank] [--review] [--mock] [--topk N]');
       await ask(store, positionals[0], flags);
       break;
     default:
       console.log(
         "Commands: ingest <paths...> | ingest-hps310 | list | embed [--mock] | " +
-          'ask "<question>" [--notes-only] [--lexical] [--no-rerank] [--mock] [--topk N]',
+          'ask "<question>" [--notes-only] [--lexical] [--no-rerank] [--review] [--mock] [--topk N]',
       );
   }
 }
