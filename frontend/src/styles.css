@@ -612,15 +612,26 @@ body.resizing .resizer-line::after { background: var(--accent); }
 
 /* ============ TOOLTIP ============ */
 .tip {
-  position: fixed; z-index: 200; max-width: 300px; pointer-events: none;
-  background: #232621; color: #f0f1ec; border-radius: 9px; padding: 10px 12px;
+  position: fixed; z-index: 200; max-width: 340px; pointer-events: none;
+  background: #232621; color: #f0f1ec; border-radius: 9px; padding: 9px 11px;
   box-shadow: var(--shadow-lg); opacity: 0; transform: translateY(4px);
   transition: opacity .14s, transform .14s;
 }
 .tip.show { opacity: 1; transform: translateY(0); }
-.tip .tip-tag { font-family: var(--font-mono); font-size: 9.5px; letter-spacing: 0.08em; text-transform: uppercase; color: #9fd3b4; margin-bottom: 5px; display: flex; align-items: center; gap: 6px; }
+.tip .ico { width: 11px; height: 11px; } /* guard: never let an unsized icon balloon */
+.tip .tip-tag { font-family: var(--font-mono); font-size: 9.5px; letter-spacing: 0.08em; text-transform: uppercase; color: #9aa093; margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
+.tip .tip-label { font-family: var(--font-mono); font-weight: 600; text-transform: none; letter-spacing: 0; font-size: 9.5px; color: #1f2a22; background: #9fd3b4; border-radius: 4px; padding: 1px 5px; }
 .tip .tip-kind { color: #d9b27a; }
-.tip .tip-text { font-family: var(--font-read); font-size: 13px; line-height: 1.5; }
+.tip .tip-text { font-family: var(--font-read); font-size: 13px; line-height: 1.5; color: #f0f1ec; max-height: 200px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 80%, transparent); mask-image: linear-gradient(#000 80%, transparent); }
+/* markdown inside the (dark) tooltip — light, compact */
+.tip .tip-text .md-p { margin: 0 0 4px; }
+.tip .tip-text .md-p:last-child { margin-bottom: 0; }
+.tip .tip-text .md-list { margin: 0; padding-left: 1.05em; }
+.tip .tip-text .md-list li { margin: 0; }
+.tip .tip-text .md-h { font-size: 13px; font-weight: 600; margin: 0 0 3px; color: #fff; }
+.tip .tip-text strong { color: #fff; font-weight: 600; }
+.tip .tip-text em { font-style: italic; }
+.tip .tip-text .md-code { background: #3a3e38; padding: 0 3px; border-radius: 3px; }
 .tip .tip-src { font-family: var(--font-mono); font-size: 9.5px; color: #9aa093; margin-top: 6px; }
 .tip:after {
   content: ""; position: absolute; bottom: -5px; left: var(--ax, 20px);

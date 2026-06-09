@@ -178,10 +178,12 @@ export function App() {
       setSourceOpen(true);
       return;
     }
-    // Multi-span nav: every citation on the SAME sentence pointing at the
-    // SAME section becomes a navigable highlighted span.
+    // Multi-span nav: every citation on the SAME sentence pointing at the SAME
+    // section becomes a navigable span — but the CLICKED one goes first so it's
+    // the active (highlighted + centered) span, matching the popup exactly.
     const same = (desc.siblings || [desc.citation]).filter(c => c.sectionId === desc.citation.sectionId);
-    const quotes = same.length ? same : [desc.citation];
+    const others = same.filter(c => !(c.startChar === desc.citation.startChar && c.endChar === desc.citation.endChar));
+    const quotes = [desc.citation, ...others];
     setInferCite(null);
     setActiveCite({
       kind: "note",

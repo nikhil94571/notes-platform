@@ -654,7 +654,9 @@ export function SourcePanel({ cite, inferCite, getClo, onClose, onOpenInReader, 
     );
   }
 
-  const hl = { ranges, active: navIdx, setRef: (idx, el) => { if (el) spanRefs.current[idx] = el; } };
+  // setRef is a no-op now — the scroll-centering effect finds the highlighted
+  // elements via `.md-hl-block.hl-active` in the DOM (handles multi-block spans).
+  const hl = { ranges, active: navIdx, setRef: () => {} };
 
   return (
     <aside className={rootCls} style={style} aria-label="Citation source">

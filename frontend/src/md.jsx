@@ -55,10 +55,13 @@ function isBlockStart(line) {
     LIST_RE.test(line) || /^\s*([-*_])\1\1+\s*$/.test(line) || /^\s*\|.*\|/.test(line);
 }
 
-function parseList(lines, start) {
+function parseList(lines, start, lineStart) {
   const base = indentOf(lines[start]);
   const ordered = /\d/.test(lines[start].match(LIST_RE)[2]);
   const items = []; let i = start;
+  // char offset at a line index (clamped) — for per-item source ranges so the
+  // SourcePanel can highlight only the cited bullet, not the whole list.
+  const charAt = (k) => (lineStart && lineStart[k] != null ? lineStart[k] : 0);
   while (i < lines.length) {
     const l = lines[i];
     if (/^\s*$/.test(l)) {
@@ -70,11 +73,11 @@ function parseList(lines, start) {
     const ind = indentOf(l);
     if (ind < base) break;
     if (ind > base) {
-      const { block, next } = parseList(lines, i);
-      if (items.length) items[items.length - 1].children = block;
+      const { block, next } = parseList(lines, i, lineStart);
+      if (items.length) { items[items.length - 1].children = block; items[items.length - 1]._end = charAt(next); }
       i = next; continue;
     }
-    items.push({ text: m[3].trim(), children: null });
+    items.push({ text: m[3].trim(), children: null, _start: charAt(i), _end: charAt(i + 1) });
     i++;
   }
   return { block: { type: "list", ordered, items }, next: i };
@@ -121,7 +124,7 @@ export function parseBlocks(md) {
       push({ type: "table", head, rows }, _s, i); continue;
     }
 
-    if (LIST_RE.test(line)) { const { block, next } = parseList(lines, i); push(block, _s, next); i = next; continue; }
+    if (LIST_RE.test(line)) { const { block, next } = parseList(lines, i, lineStart); push(block, _s, next); i = next; continue; }
 
     const buf = [];
     while (i < lines.length && !/^\s*$/.test(lines[i]) && !isBlockStart(lines[i])) { buf.push(lines[i].trim()); i++; }
@@ -247,32 +250,45 @@ function MDBlock({ b, hl }) {
   }
 }
 
-// Which highlight range (by index) does this block overlap, if any?
-// hl.ranges = [[startChar,endChar], ...]; hl.active = active range index.
-function blockRangeHit(b, hl) {
-  if (!hl || !hl.ranges || b._start == null) return -1;
-  for (let r = 0; r < hl.ranges.length; r++) {
-    const [s, e] = hl.ranges[r];
-    if (b._start < e && b._end > s) return r;
-  }
-  return -1;
+const overlaps = (s, e, rs, re) => s != null && e != null && s < re && e > rs;
+
+// A list rendered with per-ITEM highlighting: only the bullets whose source
+// range overlaps the cited span get highlighted (not the whole list block).
+function MDListHl({ block, rs, re, setRef }) {
+  const Tag = block.ordered ? "ol" : "ul";
+  return (
+    <Tag className="md-list">
+      {block.items.map((it, i) => {
+        const inner = <>{renderInline(it.text)}{it.children && <MDListHl block={it.children} rs={rs} re={re} setRef={setRef} />}</>;
+        if (!overlaps(it._start, it._end, rs, re)) return <li key={i}>{inner}</li>;
+        return (
+          <li key={i} className="md-hl-block hl-active" ref={(el) => { if (el && setRef) setRef(el); }}>
+            {inner}
+          </li>
+        );
+      })}
+    </Tag>
+  );
 }
 
 export function Markdown({ blocks, hl }) {
-  const useRanges = hl && hl.ranges;
+  // Only the ACTIVE citation's span is highlighted (so clicking a chip shows
+  // exactly that span, not every sibling). Lists highlight per-item.
+  const range = hl && hl.ranges ? hl.ranges[hl.active] : null;
+  if (!range) return <>{(blocks || []).map((b, i) => <MDBlock key={i} b={b} hl={hl} />)}</>;
+  const [rs, re] = range;
   return (
     <>
       {(blocks || []).map((b, i) => {
-        if (!useRanges) return <MDBlock key={i} b={b} hl={hl} />;
-        const hit = blockRangeHit(b, hl);
-        if (hit === -1) return <MDBlock key={i} b={b} />;
-        const isActive = hit === hl.active;
-        return (
-          <div key={i} className={"sent md-hl-block " + (isActive ? "hl-active" : "hl")}
-            ref={(el) => { if (el && hl.setRef) hl.setRef(hit, el); }}>
-            <MDBlock b={b} />
-          </div>
-        );
+        if (b.type === "list") return <MDListHl key={i} block={b} rs={rs} re={re} setRef={hl.setRef} />;
+        if (overlaps(b._start, b._end, rs, re)) {
+          return (
+            <div key={i} className="sent md-hl-block hl-active" ref={(el) => { if (el && hl.setRef) hl.setRef(el); }}>
+              <MDBlock b={b} />
+            </div>
+          );
+        }
+        return <MDBlock key={i} b={b} />;
       })}
     </>
   );

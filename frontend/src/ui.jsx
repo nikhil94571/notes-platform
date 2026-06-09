@@ -4,6 +4,7 @@
 import React, { useState, useEffect, useRef, useLayoutEffect } from "react";
 import { Icon } from "./icons.jsx";
 import { ungroundedExplainer } from "./data.jsx";
+import { Markdown, parseBlocks } from "./md.jsx";
 
 export { Icon };
 
@@ -39,10 +40,14 @@ export function TooltipLayer() {
     <div ref={ref} className="tip show" style={{ left: pos.left, top: pos.top, "--ax": pos.ax + "px" }}>
       <div className="tip-tag">
         {c.kind === "note"
-          ? <><Icon name="quote" /> {c.label} · cited source</>
+          ? <><span className="tip-label">{c.label}</span> cited source</>
           : <span className="tip-kind">{kindLabel}</span>}
       </div>
-      <div className="tip-text">{c.preview}</div>
+      <div className="tip-text">
+        {c.kind === "note"
+          ? <Markdown blocks={parseBlocks(c.preview)} />
+          : c.preview}
+      </div>
       {c.kind === "note"
         ? <div className="tip-src">Click to open the highlighted source →</div>
         : <div className="tip-src">Not grounded in your notes</div>}
