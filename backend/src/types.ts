@@ -23,8 +23,27 @@ export interface Section {
   label: string;
   /** Heading text (without the `CLO N:` prefix). */
   title: string;
+  /** Heading level (1–6) this section's heading was at. */
+  level: number;
   /** Raw markdown body of the section (excludes the heading line). */
   md: string;
+}
+
+/** A node in a file's navigation tree. When the user splits at several heading
+ *  levels (e.g. H1+H2), intermediate levels become folders and the deepest
+ *  becomes the clickable leaf. A node is "clickable" (jumps to a Section in the
+ *  reader) iff it has a `sectionId`; a node with `children` is a folder. A node
+ *  can be both (a content-bearing heading that also has sub-headings). */
+export interface NavNode {
+  id: string;
+  title: string;
+  cloNum: number | null;
+  label: string;
+  /** Heading level (1–6). */
+  level: number;
+  /** Present iff this node has its own body text → a Section to jump to. */
+  sectionId?: string;
+  children: NavNode[];
 }
 
 /** One imported markdown file. The file is the "folder"; sections are children. */
@@ -32,25 +51,35 @@ export interface VaultFile {
   id: string;
   name: string;
   week: number | null;
-  /** Heading level the file was split at (1–6), or null if no headings. */
+  /** Heading levels the file was split at (e.g. [2] or [1,2,3]); [] if none. */
+  splitLevels: number[];
+  /** @deprecated single-level mirror of splitLevels[0] for back-compat. */
   splitLevel: number | null;
   /** Markdown appearing before the first section heading (intro/banner). */
   preMd: string;
+  /** Flat list of all content sections (across every split level), doc order.
+   *  This is the retrieval + citation corpus. */
   sections: Section[];
+  /** Nested navigation tree over those sections (drives the sidebar). */
+  nav: NavNode[];
 }
 
 // ---------------------------------------------------------------
 // Ingest — staging (detect-and-preview before commit)
 // ---------------------------------------------------------------
 
-/** A lightweight preview of how a file would split — drives the import UI. */
+/** A preview of how a file would split — drives the import "detect & adjust" UI. */
 export interface SplitPreview {
   /** Heading levels present in the document (sorted ascending). */
   levelsPresent: number[];
-  /** The auto-detected level to split at, or null if no headings. */
+  /** The auto-detected default level, or null if no headings. */
   detectedLevel: number | null;
-  /** Section previews at the chosen level. */
-  sections: Array<{ cloNum: number | null; title: string }>;
+  /** The levels this preview was built for (defaults to [detectedLevel]). */
+  selectedLevels: number[];
+  /** Nested preview tree at the selected levels. */
+  tree: NavNode[];
+  /** Total content sections that would be produced. */
+  sectionCount: number;
 }
 
 // ---------------------------------------------------------------
@@ -147,7 +176,9 @@ export interface AnswerProvider {
 export interface IngestFileInput {
   name?: string;
   week?: number | null;
-  /** Force a split level; omit to auto-detect. */
+  /** Force one or more split levels (nested); omit to auto-detect a single level. */
+  levels?: number[];
+  /** @deprecated single-level alias; use `levels`. */
   level?: number | null;
   content: string;
 }
@@ -162,7 +193,9 @@ export interface IngestResponse {
 
 export interface PreviewRequest {
   content: string;
-  /** Optional override level for the preview. */
+  /** Optional override levels for the preview (nested); omit to auto-detect. */
+  levels?: number[];
+  /** @deprecated single-level alias; use `levels`. */
   level?: number | null;
 }
 

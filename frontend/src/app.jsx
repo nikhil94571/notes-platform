@@ -9,7 +9,7 @@ import { TooltipLayer, NavTree } from "./ui.jsx";
 import { MarkdownStyleMenu } from "./styling.jsx";
 import { NotesReader, ChatPanel, SourcePanel } from "./panels.jsx";
 import { ImportModal } from "./vault.jsx";
-import { getVault, ingest as ingestApi, removeFile as removeFileApi } from "./api.js";
+import { getVault, ingest as ingestApi, removeFile as removeFileApi, health as healthApi } from "./api.js";
 import { mapVault, mapVaultFile } from "./vmodel.js";
 
 function useIsMobile() {
@@ -69,6 +69,16 @@ export function App() {
   const [scrollTick, setScrollTick] = useState(0);
   const activeFile = filesById[activeFileId] || vault[0];
 
+  // ---- provider health (safeguard badge in the Tutor header) ----
+  const [providerInfo, setProviderInfo] = useState(null); // { provider, model } | null
+  useEffect(() => {
+    let alive = true;
+    healthApi()
+      .then(h => { if (alive) setProviderInfo({ provider: h.provider, model: h.model }); })
+      .catch(() => { if (alive) setProviderInfo({ provider: "unknown", model: null }); });
+    return () => { alive = false; };
+  }, []);
+
   // load the vault on mount
   useEffect(() => {
     let alive = true;
@@ -112,6 +122,21 @@ export function App() {
 
   const [vaultOpen, setVaultOpen] = useState(false);
   const [styleOpen, setStyleOpen] = useState(false);
+
+  // ---- nav collapse state (Set of collapsed file/folder ids) ----
+  // Empty Set = everything expanded (default / current behaviour). Persist nothing.
+  const [collapsedNav, setCollapsedNav] = useState(() => new Set());
+  const toggleNavNode = useCallback((id) => {
+    setCollapsedNav(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  }, []);
+  const collapseAllNav = useCallback(() => {
+    setCollapsedNav(new Set(NavTree.allFolderIds(vault)));
+  }, [vault]);
+  const expandAllNav = useCallback(() => setCollapsedNav(new Set()), []);
 
   // markdown element colours (persisted)
   const [mdStyle, setMdStyle] = useState(() => {
@@ -255,6 +280,10 @@ export function App() {
           style={!isMobile && navOpen ? navStyle : undefined} aria-label="Notes navigation">
           <div className="nav-head">
             <span className="nav-head-title"><Icon name="folder" /> Vault</span>
+            <div className="nav-bulk" role="group" aria-label="Expand or collapse all">
+              <button className="nav-bulk-btn" onClick={collapseAllNav} title="Collapse every file and folder">Collapse all</button>
+              <button className="nav-bulk-btn" onClick={expandAllNav} title="Expand every file and folder">Expand all</button>
+            </div>
             <button className="nav-add" onClick={() => setVaultOpen(true)} title="Add notes"><Icon name="plus" /></button>
           </div>
           <div className="nav-search">
@@ -266,7 +295,8 @@ export function App() {
               ? <div className="nav-empty"><span className="spin" /> Loading your vault…</div>
               : loadError
                 ? <div className="nav-empty">Couldn’t load your vault: {loadError}</div>
-                : <NavTree files={vault} currentCloId={activeCloId} onSelectClo={selectClo} query={query} />}
+                : <NavTree files={vault} currentCloId={activeCloId} onSelectClo={selectClo} query={query}
+                    collapsed={collapsedNav} onToggle={toggleNavNode} />}
           </div>
         </nav>
         {showNavResizer && (
@@ -290,7 +320,7 @@ export function App() {
 
         {/* CHAT */}
         {showChat && (
-          <ChatPanel onOpenCite={openCite} selectedKey={selectedKey}
+          <ChatPanel onOpenCite={openCite} selectedKey={selectedKey} providerInfo={providerInfo}
             onClose={toggleChat} hasSource={showSource && !isMobile} style={chatStyle} />
         )}
         {showSourceResizer && (

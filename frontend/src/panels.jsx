@@ -73,14 +73,19 @@ export function NotesReader({ file, activeCloId, scrollTick, onActiveClo, editin
             {file.preBlocks && file.preBlocks.length > 0 && (
               <div className="clo-section pre"><Markdown blocks={file.preBlocks} /></div>
             )}
-            {clos.map(clo => (
-              <section className="clo-section" key={clo.id}
-                data-screen-label={clo.clo || clo.title}
-                ref={(el) => { if (el) anchors.current[clo.id] = el; }}>
-                <h1 className="md-h md-h1 clo-title">{clo.clo ? clo.clo + ": " : ""}{clo.title}</h1>
-                <Markdown blocks={clo.blocks} />
-              </section>
-            ))}
+            {clos.map(clo => {
+              // section.level (heading level 1–6) sizes & indents the heading so
+              // nesting reads naturally; clamp to the 6 md heading sizes.
+              const lvl = Math.min(6, Math.max(1, clo.level || 1));
+              return (
+                <section className={"clo-section clo-lvl-" + lvl} key={clo.id}
+                  data-screen-label={clo.clo || clo.title}
+                  ref={(el) => { if (el) anchors.current[clo.id] = el; }}>
+                  <h1 className={"md-h md-h" + lvl + " clo-title"}>{clo.clo ? clo.clo + ": " : ""}{clo.title}</h1>
+                  <Markdown blocks={clo.blocks} />
+                </section>
+              );
+            })}
             {clos.length > 1 && <div className="week-end">End of {file.name} · {clos.length} learning objectives</div>}
           </div>
         </article>
@@ -197,7 +202,24 @@ function Thinking({ phase, retrieved, notesOnly }) {
   );
 }
 
-export function ChatPanel({ onOpenCite, selectedKey, onClose, hasSource, style }) {
+// Provider safeguard badge — green when answers come from the real Anthropic
+// model, amber "MOCK" when the backend has no API key (so a mock answer can
+// never be mistaken for a real one).
+function ProviderBadge({ info }) {
+  if (!info) return null;
+  if (info.provider === "anthropic") {
+    const label = info.model
+      ? info.model.replace(/^claude-/, "Claude ").replace(/-/g, " ").replace(/\b\w/g, m => m.toUpperCase())
+      : "Claude";
+    return <span className="provider-badge live" title={"Answers from " + (info.model || "Anthropic")}><span className="pb-dot" /> {label}</span>;
+  }
+  if (info.provider === "mock") {
+    return <span className="provider-badge mock" title="No ANTHROPIC_API_KEY — deterministic mock answers"><Icon name="quote" /> MOCK · no API key</span>;
+  }
+  return <span className="provider-badge unknown" title="Could not reach the backend health endpoint">provider ?</span>;
+}
+
+export function ChatPanel({ onOpenCite, selectedKey, onClose, hasSource, providerInfo, style }) {
   const [thread, setThread] = useState([]); // start empty — no hardcoded mock Q&A
   const [phase, setPhase] = useState("idle"); // idle | retrieving | thinking
   const [input, setInput] = useState("");
@@ -274,7 +296,8 @@ export function ChatPanel({ onOpenCite, selectedKey, onClose, hasSource, style }
           <span className="ph-title">Tutor</span>
           <span className="ph-sub">grounded in your notes</span>
         </div>
-        <div style={{ marginLeft: "auto", display: "flex", gap: 4 }}>
+        <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center" }}>
+          <ProviderBadge info={providerInfo} />
           <button className="icon-btn" onClick={onClose} title="Hide tutor"><Icon name="close" /></button>
         </div>
       </div>

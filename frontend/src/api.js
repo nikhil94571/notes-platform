@@ -4,11 +4,13 @@
    vite.config.js), so relative URLs work everywhere.
 
    Response shapes (from backend/src/types.ts):
-     getVault()            -> { files: VaultFile[] }
-     ingest(files)         -> { files: VaultFile[] }
-     preview(content,level)-> { levelsPresent, detectedLevel, sections }
-     removeFile(id)        -> { removed: boolean }
-     chat({...})           -> AnswerResult
+     getVault()             -> { files: VaultFile[] }
+     ingest(files)          -> { files: VaultFile[] }
+     preview(content,levels)-> SplitPreview { levelsPresent, detectedLevel,
+                               selectedLevels, tree, sectionCount }
+     health()               -> { ok, provider, model, files }
+     removeFile(id)         -> { removed: boolean }
+     chat({...})            -> AnswerResult
    ============================================================ */
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
@@ -38,7 +40,7 @@ export async function getVault() {
   return (data && data.files) || [];
 }
 
-/** POST /api/ingest. files: [{ name, week?, level?, content }] -> VaultFile[] */
+/** POST /api/ingest. files: [{ name, week?, levels?:number[], content }] -> VaultFile[] */
 export async function ingest(files) {
   const data = await request("/api/ingest", {
     method: "POST",
@@ -48,13 +50,19 @@ export async function ingest(files) {
   return (data && data.files) || [];
 }
 
-/** POST /api/preview -> { levelsPresent, detectedLevel, sections } */
-export async function preview(content, level) {
+/** POST /api/preview -> SplitPreview { levelsPresent, detectedLevel, selectedLevels, tree, sectionCount } */
+export async function preview(content, levels) {
+  const body = Array.isArray(levels) && levels.length ? { content, levels } : { content };
   return request("/api/preview", {
     method: "POST",
     headers: JSON_HEADERS,
-    body: JSON.stringify(level == null ? { content } : { content, level }),
+    body: JSON.stringify(body),
   });
+}
+
+/** GET /api/health -> { ok, provider, model, files } */
+export async function health() {
+  return request("/api/health", { method: "GET" });
 }
 
 /** DELETE /api/vault/:id -> { removed } */

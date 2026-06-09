@@ -54,7 +54,8 @@ app.post(
   wrap((req, res) => {
     const body = req.body as PreviewRequest;
     if (typeof body?.content !== "string") return res.status(400).json({ error: "content required" });
-    const out: PreviewResponse = previewSplit(body.content, body.level);
+    const levels = body.levels ?? (body.level != null ? [body.level] : undefined);
+    const out: PreviewResponse = previewSplit(body.content, levels);
     res.json(out);
   }),
 );
@@ -71,6 +72,7 @@ app.post(
         name: f.name || "Untitled note",
         week: f.week ?? null,
         md: f.content || "",
+        levels: f.levels,
         level: f.level,
       }),
     );
@@ -116,7 +118,23 @@ app.post(
   }),
 );
 
-app.listen(cfg.port, () => {
-  console.log(`notes-platform backend on http://localhost:${cfg.port}`);
-  console.log(`  provider=${provider.name} model=${cfg.model} vault=${store.list().length} files`);
+const server = app.listen(cfg.port, () => {
+  const real = provider.name === "anthropic";
+  console.log(`\nnotes-platform backend on http://localhost:${cfg.port}`);
+  console.log(`  provider=${provider.name}${real ? "" : "  ⚠️  MOCK (deterministic, no real answers — set ANTHROPIC_API_KEY)"}`);
+  console.log(`  model=${cfg.model}  vault=${store.list().length} files\n`);
+});
+
+// Fail loudly instead of silently leaving a stale server in charge of the port.
+server.on("error", (err: NodeJS.ErrnoException) => {
+  if (err.code === "EADDRINUSE") {
+    console.error(
+      `\n✗ Port ${cfg.port} is already in use — another server (possibly a stale one) is running.\n` +
+        `  Free it first, then restart:\n` +
+        `    lsof -ti:${cfg.port} | xargs kill\n`,
+    );
+  } else {
+    console.error(err);
+  }
+  process.exit(1);
 });

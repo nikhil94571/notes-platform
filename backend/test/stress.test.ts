@@ -296,29 +296,33 @@ describe("previewSplit — consistency with buildFile", () => {
     "beta body",
   ].join("\n");
 
-  it("returns levelsPresent, detectedLevel, and section previews matching buildFile", () => {
+  it("returns levelsPresent, detectedLevel, and a sectionCount matching buildFile", () => {
     const preview = previewSplit(md);
     expect(preview.levelsPresent).toEqual(headingLevelsPresent(md));
     expect(preview.levelsPresent).toEqual([1, 2, 3]);
     expect(preview.detectedLevel).toBe(2);
+    // Default auto-detect → single level (H2).
+    expect(preview.selectedLevels).toEqual([2]);
 
     const file = buildFile({ name: "Preview note", md });
     expect(preview.detectedLevel).toBe(file.splitLevel);
-    expect(preview.sections.length).toBe(file.sections.length);
+    expect(preview.sectionCount).toBe(file.sections.length);
 
-    // Section previews (cloNum + title) must line up with built sections.
-    preview.sections.forEach((p, i) => {
-      const s = file.sections[i]!;
-      expect(p.cloNum).toBe(s.cloNum);
-      expect(p.title).toBe(s.title);
+    // The preview tree must line up with the built nav (cloNum + title).
+    expect(preview.tree.length).toBe(file.nav.length);
+    preview.tree.forEach((p, i) => {
+      const n = file.nav[i]!;
+      expect(p.cloNum).toBe(n.cloNum);
+      expect(p.title).toBe(n.title);
     });
   });
 
-  it("honours an override level just like buildFile", () => {
-    const preview = previewSplit(md, 1);
-    expect(preview.detectedLevel).toBe(1);
-    const file = buildFile({ name: "Preview note", md, level: 1 });
-    expect(preview.sections.length).toBe(file.sections.length);
+  it("honours override levels just like buildFile", () => {
+    const preview = previewSplit(md, [1]);
+    expect(preview.selectedLevels).toEqual([1]);
+    const file = buildFile({ name: "Preview note", md, levels: [1] });
+    expect(preview.sectionCount).toBe(file.sections.length);
+    expect(preview.tree.length).toBe(file.nav.length);
   });
 
   it("reports null detectedLevel for a headingless document", () => {
@@ -326,8 +330,10 @@ describe("previewSplit — consistency with buildFile", () => {
     const preview = previewSplit(flat);
     expect(preview.levelsPresent).toEqual([]);
     expect(preview.detectedLevel).toBeNull();
-    // splitByLevel(null) yields no sections; buildFile then wraps the whole file.
-    expect(preview.sections.length).toBe(0);
+    expect(preview.selectedLevels).toEqual([]);
+    // No headings at the chosen levels → buildFile wraps the whole file as one
+    // section, so the preview reports a single whole-file section.
+    expect(preview.sectionCount).toBe(1);
     expect(splitByLevel(flat, null).sections.length).toBe(0);
   });
 });

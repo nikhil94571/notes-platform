@@ -15,9 +15,11 @@ function makeRetrieved(): RetrievedSection[] {
     id: "file-a",
     name: "Week 8 — Neuro.md",
     week: 8,
+    splitLevels: [2],
     splitLevel: 2,
     preMd: "",
     sections: [],
+    nav: [],
   };
   const secA: Section = {
     id: "sec-a",
@@ -25,6 +27,7 @@ function makeRetrieved(): RetrievedSection[] {
     cloNum: 4,
     label: "C4",
     title: "Serotonin",
+    level: 2,
     md: "Serotonin modulates mood and arousal. It is synthesised from tryptophan.",
   };
   fileA.sections = [secA];
@@ -33,9 +36,11 @@ function makeRetrieved(): RetrievedSection[] {
     id: "file-b",
     name: "Misc.md",
     week: null,
+    splitLevels: [2],
     splitLevel: null,
     preMd: "",
     sections: [],
+    nav: [],
   };
   const secB: Section = {
     id: "sec-b",
@@ -43,6 +48,7 @@ function makeRetrieved(): RetrievedSection[] {
     cloNum: null,
     label: "C12",
     title: "Hippocampus",
+    level: 2,
     md: "The hippocampus is critical for forming new declarative memories. Damage causes anterograde amnesia.",
   };
   fileB.sections = [secB];

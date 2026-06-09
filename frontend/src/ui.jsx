@@ -137,25 +137,92 @@ export function ConfidenceDetail({ level, reason, sentences }) {
   );
 }
 
-// ---------- Nav tree (file folders → CLO children) ----------
-export function NavTree({ files, currentCloId, onSelectClo, query }) {
-  const [open, setOpen] = useState({});
-  useEffect(() => {
-    setOpen(prev => {
-      const next = { ...prev };
-      files.forEach(f => { if (!(f.id in next)) next[f.id] = true; });
-      return next;
-    });
-  }, [files.length]);
+// ---------- Nav tree (recursive: file folders → nested NavNodes) ----------
+// `files` carry a nested `nav` tree of NavNodes:
+//   { id, title, cloNum, label, level, sectionId?, children[] }
+// A node with children > 0 is a FOLDER (collapsible chevron); a node with a
+// sectionId is CLICKABLE (jumps to that section); a node can be BOTH. The file
+// itself is the top-level folder. Collapse state lives in a Set of collapsed
+// ids (files + nav nodes) lifted to the parent so "Collapse/Expand all" works.
 
+// Count the clickable (section) leaves under a node — for the folder badge.
+function countSections(node) {
+  let n = node.sectionId ? 1 : 0;
+  (node.children || []).forEach(c => { n += countSections(c); });
+  return n;
+}
+
+// Does this node (or any descendant) match the query? Used to keep a parent
+// folder visible when a descendant matches.
+function navMatches(node, q, file) {
+  if (!q) return true;
+  const hay = ((node.title || "") + " " + (node.label || "") + " " +
+    (file.name || "") + " W" + (file.week || "")).toLowerCase();
+  if (hay.includes(q)) return true;
+  return (node.children || []).some(c => navMatches(c, q, file));
+}
+
+// Collect every collapsible id (files + folder nodes) — for "Collapse all".
+function collectFolderIds(files) {
+  const ids = [];
+  const walk = (node) => {
+    if (node.children && node.children.length) {
+      ids.push(node.id);
+      node.children.forEach(walk);
+    }
+  };
+  files.forEach(f => { ids.push(f.id); (f.nav || []).forEach(walk); });
+  return ids;
+}
+
+function NavNodeRow({ node, depth, file, currentCloId, onSelectClo, collapsed, onToggle, q }) {
+  const hasChildren = !!(node.children && node.children.length);
+  const clickable = node.sectionId != null;
+  const isCollapsed = collapsed.has(node.id) && !q; // search forces expand
+  const open = !isCollapsed;
+  const isActive = clickable && node.sectionId === currentCloId;
+  // when searching, only render children that match (keeps the tree tight)
+  const kids = (node.children || []).filter(c => navMatches(c, q, file));
+
+  function activate(e) {
+    if (clickable) onSelectClo(node.sectionId);
+    else onToggle(node.id);
+    e.stopPropagation();
+  }
+
+  return (
+    <div className="nav-node" style={{ "--depth": depth }}>
+      <div className={"nav-row" + (clickable ? " clickable" : " folder") + (isActive ? " active" : "") + (open ? " open" : "")}
+        role={clickable ? "button" : undefined}
+        onClick={activate}>
+        {hasChildren
+          ? <button className="nav-twisty" aria-label={open ? "Collapse" : "Expand"} aria-expanded={open}
+              onClick={(e) => { e.stopPropagation(); onToggle(node.id); }}>
+              <Icon name="chevron" className="chev" />
+            </button>
+          : <span className="nav-twisty placeholder" />}
+        {clickable
+          ? <span className="cno">{node.label || (node.cloNum != null ? "C" + node.cloNum : "C?")}</span>
+          : <Icon name="folder" className="nav-folder-ico" />}
+        <span className="nav-ttl">{node.title}</span>
+        {hasChildren && <span className="nav-count">{countSections(node)}</span>}
+      </div>
+      {hasChildren && open && (
+        <div className="nav-children">
+          {kids.map(c => (
+            <NavNodeRow key={c.id} node={c} depth={depth + 1} file={file}
+              currentCloId={currentCloId} onSelectClo={onSelectClo}
+              collapsed={collapsed} onToggle={onToggle} q={q} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function NavTree({ files, currentCloId, onSelectClo, query, collapsed, onToggle }) {
   const q = (query || "").trim().toLowerCase();
-  const filtered = files.map(f => {
-    const clos = f.clos.filter(c => {
-      if (!q) return true;
-      return ((c.title || "") + " " + (c.clo || "") + " " + (f.name || "") + " W" + (f.week || "")).toLowerCase().includes(q);
-    });
-    return { ...f, clos };
-  }).filter(f => f.clos.length > 0);
+  const filtered = q ? files.filter(f => (f.nav || []).some(n => navMatches(n, q, f))) : files;
 
   if (files.length === 0) {
     return <div className="nav-empty">No notes yet. Use <b>Import</b> to add a <b>.md</b> file.</div>;
@@ -167,26 +234,26 @@ export function NavTree({ files, currentCloId, onSelectClo, query }) {
   return (
     <div className="nav-scroll">
       {filtered.map(f => {
-        const isOpen = open[f.id] || !!q;
+        const isCollapsed = collapsed.has(f.id) && !q;
+        const open = !isCollapsed;
         const activeHere = f.clos.some(c => c.id === currentCloId);
+        const roots = (f.nav || []).filter(n => navMatches(n, q, f));
         return (
           <div className="filegrp" key={f.id}>
-            <button className={"file-head" + (isOpen ? " open" : "") + (activeHere ? " active" : "")}
-              onClick={() => setOpen(s => ({ ...s, [f.id]: !s[f.id] }))}>
+            <button className={"file-head" + (open ? " open" : "") + (activeHere ? " active" : "")}
+              onClick={() => onToggle(f.id)}>
               <Icon name="chevron" className="chev" />
               <Icon name="file" className="file-ico" />
               <span className="file-name">{f.name}</span>
               {f.week != null && <span className="file-wk">W{f.week}</span>}
               <span className="file-count">{f.clos.length}</span>
             </button>
-            {isOpen && (
-              <div className="clo-list">
-                {f.clos.map(c => (
-                  <button key={c.id} className={"clo" + (c.id === currentCloId ? " active" : "")}
-                    onClick={() => onSelectClo(c.id)}>
-                    <span className="cno">{c.label || (c.clo ? c.clo.replace("CLO ", "C") : "C?")}</span>
-                    <span className="ctitle">{c.title}</span>
-                  </button>
+            {open && (
+              <div className="nav-tree-children">
+                {roots.map(n => (
+                  <NavNodeRow key={n.id} node={n} depth={1} file={f}
+                    currentCloId={currentCloId} onSelectClo={onSelectClo}
+                    collapsed={collapsed} onToggle={onToggle} q={q} />
                 ))}
               </div>
             )}
@@ -196,6 +263,9 @@ export function NavTree({ files, currentCloId, onSelectClo, query }) {
     </div>
   );
 }
+
+// Helper exported for App's "Collapse all" / "Expand all" controls.
+NavTree.allFolderIds = collectFolderIds;
 
 // ---------- Toggle switch ----------
 export function Switch({ checked, onChange, ariaLabel }) {

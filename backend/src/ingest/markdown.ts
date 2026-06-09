@@ -115,3 +115,61 @@ export function splitByLevel(md: string, level: number | null): SplitResult {
     sections: sections.map((s) => ({ cloNum: s.cloNum, title: s.title, md: s.lines.join("\n").trim() })),
   };
 }
+
+/** A node in the raw split tree (pre-id-assignment). */
+export interface TreeNode {
+  level: number;
+  cloNum: number | null;
+  title: string;
+  /** This heading's own body text (up to the next selected heading); excludes
+   *  child nodes' content but DOES include non-selected deeper headings. */
+  body: string;
+  children: TreeNode[];
+}
+
+export interface MultiSplitResult {
+  preMd: string;
+  tree: TreeNode[];
+}
+
+/** Split markdown into a NESTED tree at several heading levels at once.
+ *  e.g. levels [1,2] → H1 nodes containing H2 nodes. Headings at levels NOT in
+ *  `levels` stay as body text of their nearest enclosing selected node, so they
+ *  render inside the chunk. Order-preserving; lossless (every line lands either
+ *  in `preMd` or some node's body). */
+export function splitByLevels(md: string, levels: number[]): MultiSplitResult {
+  const sel = [...new Set(levels)].filter((l) => l >= 1 && l <= 6).sort((a, b) => a - b);
+  if (sel.length === 0) return { preMd: (md || "").trim(), tree: [] };
+  const selSet = new Set(sel);
+  const lines = (md || "").replace(/\r\n/g, "\n").split("\n");
+
+  const roots: TreeNode[] = [];
+  const pre: string[] = [];
+  const stack: TreeNode[] = []; // open ancestors, deepest last
+
+  for (const line of lines) {
+    const m = line.match(HEAD_RE);
+    const lvl = m ? m[1]!.length : 0;
+    if (m && selSet.has(lvl)) {
+      const { cloNum, title } = parseSectionTitle(m[2]!.trim());
+      const node: TreeNode = { level: lvl, cloNum, title, body: "", children: [] };
+      // A new heading at level `lvl` closes any open node at the same-or-deeper level.
+      while (stack.length && stack[stack.length - 1]!.level >= lvl) stack.pop();
+      if (stack.length) stack[stack.length - 1]!.children.push(node);
+      else roots.push(node);
+      stack.push(node);
+    } else if (stack.length) {
+      const top = stack[stack.length - 1]!;
+      top.body += (top.body ? "\n" : "") + line;
+    } else {
+      pre.push(line);
+    }
+  }
+
+  const trim = (n: TreeNode): void => {
+    n.body = n.body.trim();
+    n.children.forEach(trim);
+  };
+  roots.forEach(trim);
+  return { preMd: pre.join("\n").trim(), tree: roots };
+}

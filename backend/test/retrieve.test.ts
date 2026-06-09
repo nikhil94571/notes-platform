@@ -11,11 +11,11 @@ import { retrieve } from "../src/retrieve/retriever.js";
 import { tokenize } from "../src/retrieve/lexical.js";
 
 function section(id: string, fileId: string, title: string, md: string): Section {
-  return { id, fileId, cloNum: null, label: id, title, md };
+  return { id, fileId, cloNum: null, label: id, title, level: 2, md };
 }
 
 function file(id: string, name: string, sections: Section[]): VaultFile {
-  return { id, name, week: null, splitLevel: null, preMd: "", sections };
+  return { id, name, week: null, splitLevels: [2], splitLevel: null, preMd: "", sections, nav: [] };
 }
 
 // Three distinct, single-topic sections spread across two files.
