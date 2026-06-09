@@ -15,6 +15,7 @@ import { createEmbeddingProvider } from "../retrieve/embeddings.js";
 import { VectorStore } from "../retrieve/vector-store.js";
 import { embedVault } from "../retrieve/vectorize.js";
 import { hybridRetrieve } from "../retrieve/hybrid.js";
+import { createReranker } from "../retrieve/rerank.js";
 import { createAnswerProvider } from "../answer/engine.js";
 import type {
   IngestRequest,
@@ -44,6 +45,15 @@ const embeddingProvider = createEmbeddingProvider({
   dims: cfg.embeddingDims ?? undefined,
 });
 const vectorStore = new VectorStore(join(process.cwd(), "data", "embeddings.json"));
+
+// Reranker: same provider as the answer provider (anthropic ⇒ LLM reranker,
+// mock ⇒ mock reranker; NoopReranker when cfg.rerank is off).
+const reranker = createReranker({
+  enabled: cfg.rerank,
+  provider: cfg.provider,
+  apiKey: cfg.anthropicApiKey,
+  model: cfg.rerankModel,
+});
 
 const app = express();
 app.use(cors());
@@ -134,14 +144,20 @@ app.post(
     if (files.length === 0) return res.status(400).json({ error: "vault is empty — ingest notes first" });
 
     const mode: AnswerMode = body.mode === "notesOnly" ? "notesOnly" : "full";
-    const retrieved =
+    // Retrieve a WIDER pool when reranking, else just the answer's top-K.
+    const poolSize = cfg.rerank ? cfg.rerankCandidates : cfg.retrieveTopK;
+    const pool =
       cfg.retriever === "hybrid"
         ? await hybridRetrieve(body.question, files, {
-            topK: cfg.retrieveTopK,
+            topK: poolSize,
             store: vectorStore,
             embeddingProvider,
           })
-        : retrieve(body.question, files, { topK: cfg.retrieveTopK });
+        : retrieve(body.question, files, { topK: poolSize });
+    // Rerank the pool down to top-K (or slice straight through when off).
+    const retrieved = cfg.rerank
+      ? await reranker.rerank(body.question, pool, { topK: cfg.retrieveTopK, maxK: cfg.rerankMaxK })
+      : pool.slice(0, cfg.retrieveTopK);
     const result: ChatResponse = await provider.answer({ question: body.question, retrieved, mode });
     res.json(result);
   }),
@@ -167,6 +183,9 @@ const server = app.listen(cfg.port, () => {
   console.log(`  provider=${provider.name}${real ? "" : "  ⚠️  MOCK (deterministic, no real answers — set ANTHROPIC_API_KEY)"}`);
   console.log(`  model=${cfg.model}  vault=${store.list().length} files`);
   console.log(`  retriever=${cfg.retriever}  embeddingProvider=${embeddingProvider.name}`);
+  console.log(
+    `  rerank=${cfg.rerank ? `on (${reranker.name}, ${cfg.rerankModel}, ${cfg.rerankCandidates}→${cfg.retrieveTopK})` : "off"}`,
+  );
   void embedOnStartup();
 });
 

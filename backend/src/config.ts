@@ -23,6 +23,19 @@ export interface Config {
   openaiApiKey: string | undefined;
   /** Retrieval strategy: hybrid (lexical+vector) or lexical-only. */
   retriever: "hybrid" | "lexical";
+  // --- Agentic LLM reranking layer ---
+  /** Whether to LLM-rerank a wide candidate pool down to retrieveTopK.
+   *  Default ON when the answer provider is "anthropic" and a key exists;
+   *  RERANK=off forces off, RERANK=on forces on. */
+  rerank: boolean;
+  /** Claude model used for reranking (env RERANK_MODEL). */
+  rerankModel: string;
+  /** Wide pool size pulled from retrieval before reranking (env RERANK_CANDIDATES). */
+  rerankCandidates: number;
+  /** Cap on how many sections the reranker may keep (env RERANK_MAX_K). The
+   *  floor is retrieveTopK; the reranker grows toward this cap to include all
+   *  top-tier (5/5) sections when a question has many strong sources. */
+  rerankMaxK: number;
 }
 
 export function loadConfig(): Config {
@@ -64,6 +77,16 @@ export function loadConfig(): Config {
           ? "hybrid"
           : "lexical";
 
+  // Reranking: default ON when answering via anthropic with a key; RERANK=off
+  // forces off, RERANK=on forces on (even mock — uses the mock reranker).
+  const rerankRequested = (process.env.RERANK || "").toLowerCase();
+  const rerank: boolean =
+    rerankRequested === "off"
+      ? false
+      : rerankRequested === "on"
+        ? true
+        : provider === "anthropic" && hasKey;
+
   return {
     port: parseInt(process.env.PORT || "8787", 10),
     provider,
@@ -76,6 +99,10 @@ export function loadConfig(): Config {
     embeddingDims,
     openaiApiKey,
     retriever,
+    rerank,
+    rerankModel: process.env.RERANK_MODEL || "claude-haiku-4-5",
+    rerankCandidates: parseInt(process.env.RERANK_CANDIDATES || "16", 10),
+    rerankMaxK: parseInt(process.env.RERANK_MAX_K || "12", 10),
   };
 }
 

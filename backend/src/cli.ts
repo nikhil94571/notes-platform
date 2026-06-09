@@ -6,7 +6,7 @@
      tsx src/cli.ts ingest <file-or-dir> [more...]   # build vault from .md
      tsx src/cli.ts ingest-hps310                     # ingest the HPS310 W4-W11 notes
      tsx src/cli.ts list                              # show vault files + sections
-     tsx src/cli.ts ask "<question>" [--notes-only] [--mock] [--topk N]
+     tsx src/cli.ts ask "<question>" [--notes-only] [--lexical] [--no-rerank] [--mock] [--topk N]
    Vault persists to ./data/vault.json.
    ============================================================ */
 
@@ -20,6 +20,7 @@ import { createEmbeddingProvider } from "./retrieve/embeddings.js";
 import { VectorStore } from "./retrieve/vector-store.js";
 import { embedVault } from "./retrieve/vectorize.js";
 import { hybridRetrieve } from "./retrieve/hybrid.js";
+import { createReranker } from "./retrieve/rerank.js";
 import { createAnswerProvider } from "./answer/engine.js";
 import type { AnswerMode, RetrievedSection } from "./types.js";
 
@@ -111,22 +112,44 @@ async function ask(store: VaultStore, question: string, flags: Record<string, st
   // Hybrid (lexical+vector) by default when available; --lexical forces lexical.
   const useHybrid = !flags["lexical"] && cfg.retriever === "hybrid";
 
+  // Reranking: on per config unless --no-rerank. Mock answer provider ⇒ mock
+  // reranker so the offline path stays network-free.
+  const doRerank = cfg.rerank && !flags["no-rerank"];
+  const reranker = createReranker({
+    enabled: doRerank,
+    provider: flags["mock"] ? "mock" : cfg.provider,
+    apiKey: cfg.anthropicApiKey,
+    model: cfg.rerankModel,
+  });
+  const poolSize = doRerank ? cfg.rerankCandidates : topK;
+
+  const lbl = (r: RetrievedSection) =>
+    r.file.week != null && r.section.cloNum != null ? `W${r.file.week}·C${r.section.cloNum}` : r.section.label;
+
   const t0 = Date.now();
-  let retrieved: RetrievedSection[];
+  let pool: RetrievedSection[];
   let mode_label: string;
   if (useHybrid) {
     const embedder = buildEmbeddingProvider(cfg, !!flags["mock"]);
     const vectorStore = new VectorStore(EMBEDDINGS_PATH);
-    retrieved = await hybridRetrieve(question, files, { topK, store: vectorStore, embeddingProvider: embedder });
+    pool = await hybridRetrieve(question, files, { topK: poolSize, store: vectorStore, embeddingProvider: embedder });
     mode_label = vectorStore.size > 0 ? `hybrid (lexical+${embedder.name})` : "lexical (vector store empty — run `embed`)";
   } else {
-    retrieved = retrieve(question, files, { topK });
+    pool = retrieve(question, files, { topK: poolSize });
     mode_label = "lexical";
   }
-  console.log(`\n\x1b[2mRetrieved ${retrieved.length} sections via ${mode_label}:\x1b[0m`);
-  for (const r of retrieved) {
-    const lbl = r.file.week != null && r.section.cloNum != null ? `W${r.file.week}·C${r.section.cloNum}` : r.section.label;
-    console.log(`\x1b[2m   [${lbl}] ${r.section.title}  (score ${r.score.toFixed(2)})\x1b[0m`);
+  console.log(`\n\x1b[2mRetrieved ${pool.length} sections via ${mode_label}:\x1b[0m`);
+  for (const r of pool) {
+    console.log(`\x1b[2m   [${lbl(r)}] ${r.section.title}  (score ${r.score.toFixed(2)})\x1b[0m`);
+  }
+
+  // Rerank the wide pool down to top-K (or slice straight through when off).
+  const retrieved = doRerank ? await reranker.rerank(question, pool, { topK, maxK: cfg.rerankMaxK }) : pool.slice(0, topK);
+  if (doRerank) {
+    console.log(
+      `\n\x1b[2mReranked ${pool.length}→${retrieved.length} via ${reranker.name === "mock" ? "mock" : cfg.rerankModel}:\x1b[0m ` +
+        `\x1b[2m${retrieved.map(lbl).join(" ")}\x1b[0m`,
+    );
   }
 
   console.log(`\n\x1b[2mAnswering with ${provider.name}…\x1b[0m`);
@@ -188,13 +211,13 @@ async function main(): Promise<void> {
       await embedCmd(store, flags);
       break;
     case "ask":
-      if (!positionals[0]) return console.error('Usage: ask "<question>" [--notes-only] [--lexical] [--mock] [--topk N]');
+      if (!positionals[0]) return console.error('Usage: ask "<question>" [--notes-only] [--lexical] [--no-rerank] [--mock] [--topk N]');
       await ask(store, positionals[0], flags);
       break;
     default:
       console.log(
         "Commands: ingest <paths...> | ingest-hps310 | list | embed [--mock] | " +
-          'ask "<question>" [--notes-only] [--lexical] [--mock] [--topk N]',
+          'ask "<question>" [--notes-only] [--lexical] [--no-rerank] [--mock] [--topk N]',
       );
   }
 }

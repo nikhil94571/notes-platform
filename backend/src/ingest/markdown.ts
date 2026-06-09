@@ -67,11 +67,15 @@ export interface ParsedTitle {
   title: string;
 }
 
-/** Parse a heading into an optional CLO number + clean title.
- *  Handles "CLO 17: Title", "CLOs 3–5: Title" (plural + en/em-dash range),
- *  and plain headings (cloNum = null). For a range, the first number wins. */
+/** Parse a heading into an optional CLO number + clean title. Flexible about the
+ *  CLO convention — case-insensitive, tolerant of separators around the number:
+ *  "CLO 17: Title", "clo 17", "CLO: 17", "CLO#17", "CLO17.", "C.L.O 17",
+ *  "CLOs 3–5: Title" (plural + en/em-dash range). For a range, the first number
+ *  wins. Plain headings → cloNum = null. */
 export function parseSectionTitle(raw: string): ParsedTitle {
-  const m = raw.match(/^CLOs?\s*(\d+)(?:\s*[–—-]\s*\d+)?\s*[:.\-–—]?\s*(.*)$/i);
+  const m = raw.match(
+    /^\s*C\.?\s*L\.?\s*Os?[\s:#.)\-–—]*(\d+)(?:\s*[–—-]\s*\d+)?[\s:.)\-–—]*(.*)$/i,
+  );
   if (m) {
     const num = parseInt(m[1]!, 10);
     const rest = (m[2] || "").trim();

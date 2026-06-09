@@ -196,8 +196,10 @@ function NavNodeRow({ node, depth, file, currentCloId, onSelectClo, collapsed, o
   // when searching, only render children that match (keeps the tree tight)
   const kids = (node.children || []).filter(c => navMatches(c, q, file));
   const rank = Math.min(nodeRank(node, file), 2);
-  // Keep the familiar "C{n}" badge only for CLO-numbered deepest-level chunks.
-  const showCno = rank === 0 && node.cloNum != null;
+  // A CLO badge OVERRIDES the depth-rank icon wherever a node is a CLO — at any
+  // level (e.g. CLOs at H2 with H3 sub-topics still get the badge). Non-CLO
+  // nodes keep their rank icon (major / topic / section).
+  const isClo = node.cloNum != null;
 
   function activate(e) {
     if (clickable) onSelectClo(node.sectionId);
@@ -216,8 +218,9 @@ function NavNodeRow({ node, depth, file, currentCloId, onSelectClo, collapsed, o
               <Icon name="chevron" className="chev" />
             </button>
           : <span className="nav-twisty placeholder" />}
-        <Icon name={RANK_ICON[rank]} className={"nav-rank-ico r" + rank} />
-        {showCno && <span className="cno">C{node.cloNum}</span>}
+        {isClo
+          ? <span className="cno">C{node.cloNum}</span>
+          : <Icon name={RANK_ICON[rank]} className={"nav-rank-ico r" + rank} />}
         <span className="nav-ttl">{node.title}</span>
         {hasChildren && <span className="nav-count">{countSections(node)}</span>}
       </div>
