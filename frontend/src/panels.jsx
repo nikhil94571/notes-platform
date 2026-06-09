@@ -600,13 +600,22 @@ export function SourcePanel({ cite, inferCite, getClo, onClose, onOpenInReader, 
 
   useLayoutEffect(() => {
     if (!found || !bodyRef.current) return;
-    const el = spanRefs.current[navIdx];
     const container = bodyRef.current;
-    if (el) {
-      const target = el.offsetTop - container.clientHeight * 0.36;
-      container.scrollTo({ top: Math.max(0, target), behavior: "smooth" });
-      el.classList.remove("pulse"); void el.offsetWidth; el.classList.add("pulse");
-    }
+    // A citation can span SEVERAL blocks — gather every active-highlight block,
+    // not just the last ref, so we center the whole span (not its bottom).
+    const els = container.querySelectorAll(".md-hl-block.hl-active");
+    if (els.length === 0) return;
+    const cTop = container.getBoundingClientRect().top;
+    let top = Infinity, bottom = -Infinity;
+    els.forEach((el) => {
+      const r = el.getBoundingClientRect();
+      top = Math.min(top, r.top);
+      bottom = Math.max(bottom, r.bottom);
+    });
+    // Center the highlight's MIDDLE in the viewport.
+    const mid = container.scrollTop + (top + bottom) / 2 - cTop;
+    container.scrollTo({ top: Math.max(0, mid - container.clientHeight / 2), behavior: "smooth" });
+    els.forEach((el) => { el.classList.remove("pulse"); void el.offsetWidth; el.classList.add("pulse"); });
   }, [cite && cite.sectionId, navIdx, found]);
 
   if (!found || !clo) {
