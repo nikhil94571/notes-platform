@@ -8,6 +8,32 @@ import { Chip, ConfidenceBadge, ConfidenceDetail, Switch } from "./ui.jsx";
 import { ungroundedExplainer } from "./data.jsx";
 import { chat as chatApi } from "./api.js";
 
+// Render the file's nav tree as the document: a heading for EVERY node (folders
+// included) at its own heading level, plus the body for nodes that carry a
+// section. This shows the file exactly as written — all H1/H2/H3 headings in
+// order — not just the leaf chunks (which dropped folder headings when several
+// levels were selected).
+function ReaderNodes({ nodes, cloById, anchors }) {
+  return nodes.map((n) => {
+    const lvl = Math.min(6, Math.max(1, n.level || 1));
+    const clo = n.sectionId ? cloById[n.sectionId] : null;
+    const prefix = n.cloNum != null ? "CLO " + n.cloNum + ": " : "";
+    return (
+      <React.Fragment key={n.id}>
+        <section className={"clo-section clo-lvl-" + lvl}
+          data-screen-label={prefix + n.title}
+          ref={(el) => { if (el && n.sectionId) anchors.current[n.sectionId] = el; }}>
+          <h1 className={"md-h md-h" + lvl + " clo-title"}>{prefix}{n.title}</h1>
+          {clo && <Markdown blocks={clo.blocks} />}
+        </section>
+        {n.children && n.children.length > 0 && (
+          <ReaderNodes nodes={n.children} cloById={cloById} anchors={anchors} />
+        )}
+      </React.Fragment>
+    );
+  });
+}
+
 // ---------------- NotesReader (renders an entire FILE) ----------------
 export function NotesReader({ file, activeCloId, scrollTick, onActiveClo, editing, onToggleEdit, onToggleNav, navOpen, isMobile, onCollapse, onOpenStyle, style }) {
   const bodyRef = useRef(null);
@@ -15,6 +41,9 @@ export function NotesReader({ file, activeCloId, scrollTick, onActiveClo, editin
   const suppress = useRef(false);
   const clos = file ? file.clos : [];
   const active = clos.find(c => c.id === activeCloId) || clos[0];
+  const cloById = {};
+  clos.forEach(c => { cloById[c.id] = c; });
+  const hasNav = !!(file && file.nav && file.nav.length);
 
   useLayoutEffect(() => {
     const c = bodyRef.current; if (!c) return;
@@ -73,20 +102,21 @@ export function NotesReader({ file, activeCloId, scrollTick, onActiveClo, editin
             {file.preBlocks && file.preBlocks.length > 0 && (
               <div className="clo-section pre"><Markdown blocks={file.preBlocks} /></div>
             )}
-            {clos.map(clo => {
-              // section.level (heading level 1–6) sizes & indents the heading so
-              // nesting reads naturally; clamp to the 6 md heading sizes.
-              const lvl = Math.min(6, Math.max(1, clo.level || 1));
-              return (
-                <section className={"clo-section clo-lvl-" + lvl} key={clo.id}
-                  data-screen-label={clo.clo || clo.title}
-                  ref={(el) => { if (el) anchors.current[clo.id] = el; }}>
-                  <h1 className={"md-h md-h" + lvl + " clo-title"}>{clo.clo ? clo.clo + ": " : ""}{clo.title}</h1>
-                  <Markdown blocks={clo.blocks} />
-                </section>
-              );
-            })}
-            {clos.length > 1 && <div className="week-end">End of {file.name} · {clos.length} learning objectives</div>}
+            {hasNav
+              ? <ReaderNodes nodes={file.nav} cloById={cloById} anchors={anchors} />
+              : clos.map(clo => {
+                  // section.level (heading level 1–6) sizes & indents the heading.
+                  const lvl = Math.min(6, Math.max(1, clo.level || 1));
+                  return (
+                    <section className={"clo-section clo-lvl-" + lvl} key={clo.id}
+                      data-screen-label={clo.clo || clo.title}
+                      ref={(el) => { if (el) anchors.current[clo.id] = el; }}>
+                      <h1 className={"md-h md-h" + lvl + " clo-title"}>{clo.clo ? clo.clo + ": " : ""}{clo.title}</h1>
+                      <Markdown blocks={clo.blocks} />
+                    </section>
+                  );
+                })}
+            {clos.length > 1 && <div className="week-end">End of {file.name} · {clos.length} section{clos.length === 1 ? "" : "s"}</div>}
           </div>
         </article>
       </div>

@@ -216,9 +216,8 @@ function NavNodeRow({ node, depth, file, currentCloId, onSelectClo, collapsed, o
               <Icon name="chevron" className="chev" />
             </button>
           : <span className="nav-twisty placeholder" />}
-        {showCno
-          ? <span className="cno">C{node.cloNum}</span>
-          : <Icon name={RANK_ICON[rank]} className={"nav-rank-ico r" + rank} />}
+        <Icon name={RANK_ICON[rank]} className={"nav-rank-ico r" + rank} />
+        {showCno && <span className="cno">C{node.cloNum}</span>}
         <span className="nav-ttl">{node.title}</span>
         {hasChildren && <span className="nav-count">{countSections(node)}</span>}
       </div>
