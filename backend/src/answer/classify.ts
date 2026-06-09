@@ -309,7 +309,7 @@ export class LLMClassifier implements Classifier {
       // Each item (index + kind + short explanation) runs ~50-80 output tokens;
       // a dozen candidates plus headroom fit comfortably in 1200, sized not to
       // truncate the tool JSON (which would force a fail-open).
-      max_tokens: 1200,
+      max_tokens: 3000,
       // Disable thinking to stay fast + cheap; no temperature.
       thinking: { type: "disabled" },
       system: SYSTEM_PROMPT,

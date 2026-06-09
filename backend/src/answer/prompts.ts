@@ -18,7 +18,8 @@ export function buildSystemPrompt(mode: AnswerMode): string {
     "separated by a blank line — roughly one idea per paragraph. Use *italics* for emphasis and for key terms. " +
     "Keep formatting light and natural: do NOT use bullet or numbered lists, do not bold whole phrases, and use " +
     "headings only sparingly — for instance, if the student asks several distinct questions you may put a short " +
-    "heading before each part; otherwise just use flowing paragraphs. No preamble — answer directly.";
+    "heading before each part; otherwise just use flowing paragraphs. No preamble — answer directly.\n\n" +
+    "If the message contains MULTIPLE questions or parts, answer EVERY one of them in full — do not stop early.";
 
   if (mode === "notesOnly") {
     return (
@@ -34,7 +35,10 @@ export function buildSystemPrompt(mode: AnswerMode): string {
   return (
     shared +
     "\n\nMODE: full. Ground every factual claim in the documents so it is cited. " +
-    "You may add at most a small amount of clearly-separable inference or general knowledge to connect or complete the answer, " +
-    "but prefer grounded claims and keep any uncited prose minimal."
+    "You may add inference or general knowledge where the notes are thin, but prefer grounded claims. " +
+    "IMPORTANT: do NOT narrate your sourcing in the prose. Never write meta-comments like " +
+    "\"for completeness, general knowledge:\", \"your notes don't cover this\", \"uncited:\", or " +
+    "\"I should flag that...\". Just write the answer directly — the app automatically marks which " +
+    "claims are grounded in the notes versus inferred, so you do not need to announce it."
   );
 }

@@ -50,7 +50,10 @@ export class AnthropicProvider implements AnswerProvider {
 
     const response = await this.client.messages.create({
       model: this.model,
-      max_tokens: 2048,
+      // Generous cap so multi-part / whole-exam questions don't truncate. You
+      // only pay for tokens generated, so a high ceiling is free for short
+      // answers; 8000 is well under the non-streaming timeout threshold.
+      max_tokens: 8000,
       // Adaptive thinking is the on-mode for Opus 4.x; the installed SDK's
       // ThinkingConfigParam union predates "adaptive", so cast just this field.
       thinking: { type: "adaptive" } as unknown as Anthropic.ThinkingConfigParam,
