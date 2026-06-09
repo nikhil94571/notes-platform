@@ -3,7 +3,7 @@
    ============================================================ */
 import React, { useState, useEffect, useRef, useCallback, useLayoutEffect } from "react";
 import { Icon } from "./icons.jsx";
-import { Markdown, renderInline } from "./md.jsx";
+import { Markdown, renderInline, parseBlocks } from "./md.jsx";
 import { Chip, ConfidenceBadge, ConfidenceDetail, Switch } from "./ui.jsx";
 import { ungroundedExplainer } from "./data.jsx";
 import { chat as chatApi } from "./api.js";
@@ -147,38 +147,98 @@ function VerdictMark({ verdict }) {
   );
 }
 
+// The answer renders as real markdown BLOCKS (paragraphs + the occasional
+// heading), not one inline run, so the model's paragraph breaks / italics show.
+// Citation chips + verdict marks are slotted back inline at each sentence's
+// citation point via an invisible marker token (U+241E … U+241E).
+const SLOT_RE = /␞(\d+)␞/g;
+
+function buildAnswerMd(sentences, count) {
+  let md = "";
+  for (let i = 0; i < count; i++) {
+    const t = (sentences[i] && sentences[i].text) || "";
+    const core = t.replace(/\s+$/, "");
+    const trail = t.slice(core.length);
+    // Marker sits at the end of the sentence's visible text (before any blank
+    // line) so its chip stays attached to the cited clause.
+    md += core + "␞" + i + "␞" + trail;
+  }
+  return md;
+}
+
+function renderInlineSlots(text, slotFor) {
+  const out = [];
+  let last = 0, m, k = 0;
+  SLOT_RE.lastIndex = 0;
+  while ((m = SLOT_RE.exec(text))) {
+    if (m.index > last) out.push(<React.Fragment key={k++}>{renderInline(text.slice(last, m.index))}</React.Fragment>);
+    out.push(<React.Fragment key={k++}>{slotFor(parseInt(m[1], 10))}</React.Fragment>);
+    last = SLOT_RE.lastIndex;
+  }
+  if (last < text.length) out.push(<React.Fragment key={k++}>{renderInline(text.slice(last))}</React.Fragment>);
+  return out;
+}
+
+function AnswerBlock({ b, slotFor }) {
+  switch (b.type) {
+    case "heading": {
+      const lvl = Math.min(6, b.level);
+      const Tag = "h" + lvl;
+      return <Tag className={"a-h md-h md-h" + lvl}>{renderInlineSlots(b.text, slotFor)}</Tag>;
+    }
+    case "paragraph":
+      return <p className="a-p">{renderInlineSlots(b.text, slotFor)}</p>;
+    case "blockquote":
+      return <blockquote className="md-quote">{(b.blocks || []).map((bb, i) => <AnswerBlock key={i} b={bb} slotFor={slotFor} />)}</blockquote>;
+    case "list": {
+      const Tag = b.ordered ? "ol" : "ul";
+      return (
+        <Tag className="md-list">
+          {b.items.map((it, i) => (
+            <li key={i}>{renderInlineSlots(it.text, slotFor)}{it.children && <AnswerBlock b={it.children} slotFor={slotFor} />}</li>
+          ))}
+        </Tag>
+      );
+    }
+    default:
+      return <Markdown blocks={[b]} />;
+  }
+}
+
 function AnswerBody({ sentences, visibleCount, onOpenCite, selectedKey, streaming, verdictByIndex }) {
+  function slotFor(i) {
+    const s = sentences[i];
+    if (!s) return null;
+    const chips = [];
+    if (s.citations && s.citations.length) {
+      s.citations.forEach((c, j) => {
+        const key = i + ":" + j;
+        chips.push(
+          <Chip key={key} cite={{ kind: "note", ...c }} selected={selectedKey === key}
+            onOpen={(cite, el) => onOpenCite({ kind: "note", citation: c, siblings: s.citations, key }, el)} />
+        );
+      });
+    } else if (s.ungrounded) {
+      const key = i + ":u";
+      chips.push(
+        <Chip key={key} cite={{ kind: s.ungrounded, explanation: s.explanation }} selected={selectedKey === key}
+          onOpen={(cite, el) => onOpenCite({ kind: s.ungrounded, explanation: s.explanation, key }, el)} />
+      );
+    }
+    const verdict = verdictByIndex ? verdictByIndex[i] : null;
+    const isLast = i === visibleCount - 1;
+    return (
+      <>
+        {chips}
+        <VerdictMark verdict={verdict} />
+        {streaming && isLast && <span className="stream-caret" />}
+      </>
+    );
+  }
+  const blocks = parseBlocks(buildAnswerMd(sentences, visibleCount));
   return (
     <div className="answer">
-      {sentences.slice(0, visibleCount).map((s, i) => {
-        const isLast = i === visibleCount - 1;
-        const chips = [];
-        if (s.citations && s.citations.length) {
-          s.citations.forEach((c, j) => {
-            const key = i + ":" + j;
-            chips.push(
-              <Chip key={key} cite={{ kind: "note", ...c }} selected={selectedKey === key}
-                onOpen={(cite, el) => onOpenCite({ kind: "note", citation: c, siblings: s.citations, key }, el)} />
-            );
-          });
-        } else if (s.ungrounded) {
-          const key = i + ":u";
-          chips.push(
-            <Chip key={key} cite={{ kind: s.ungrounded }} selected={selectedKey === key}
-              onOpen={(cite, el) => onOpenCite({ kind: s.ungrounded, key }, el)} />
-          );
-        }
-        const verdict = verdictByIndex ? verdictByIndex[i] : null;
-        return (
-          <span className="a-sent" key={i}>
-            {renderInline(s.text)}
-            {chips}
-            <VerdictMark verdict={verdict} />
-            {streaming && isLast && <span className="stream-caret" />}
-            {" "}
-          </span>
-        );
-      })}
+      {blocks.map((b, i) => <AnswerBlock key={i} b={b} slotFor={slotFor} />)}
     </div>
   );
 }
