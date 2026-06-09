@@ -12,6 +12,17 @@ export interface Config {
   /** Max sections to send to the model per query. */
   retrieveTopK: number;
   defaultMode: AnswerMode;
+  // --- Embedding / vector-retrieval layer ---
+  /** Which embedding backend to use. "openai" needs OPENAI_API_KEY. */
+  embeddingProvider: "openai" | "mock";
+  /** OpenAI embedding model id (1536-dim for text-embedding-3-small). */
+  embeddingModel: string;
+  /** Embedding dimensionality (provider-defined; null = use provider default). */
+  embeddingDims: number | null;
+  /** OpenAI key for embeddings (separate from the answer key). */
+  openaiApiKey: string | undefined;
+  /** Retrieval strategy: hybrid (lexical+vector) or lexical-only. */
+  retriever: "hybrid" | "lexical";
 }
 
 export function loadConfig(): Config {
@@ -21,6 +32,38 @@ export function loadConfig(): Config {
   const provider: "anthropic" | "mock" =
     requested === "mock" ? "mock" : requested === "anthropic" ? "anthropic" : hasKey ? "anthropic" : "mock";
 
+  // Embeddings: auto = openai when OPENAI_API_KEY is set, else mock.
+  const openaiApiKey = process.env.OPENAI_API_KEY;
+  const hasOpenAI = !!openaiApiKey;
+  const embRequested = (process.env.EMBEDDING_PROVIDER || "").toLowerCase();
+  const embeddingProvider: "openai" | "mock" =
+    embRequested === "mock"
+      ? "mock"
+      : embRequested === "openai"
+        ? hasOpenAI
+          ? "openai"
+          : "mock" // requested openai but no key → fall back to mock
+        : hasOpenAI
+          ? "openai"
+          : "mock";
+
+  const embDimsRaw = process.env.EMBEDDING_DIMS;
+  const embeddingDims = embDimsRaw ? parseInt(embDimsRaw, 10) : null;
+
+  // Hybrid retrieval is the default whenever embeddings are available
+  // (real openai key OR the network-free mock); lexical-only otherwise or if
+  // explicitly forced via RETRIEVER=lexical.
+  const retrieverRequested = (process.env.RETRIEVER || "").toLowerCase();
+  const embeddingsAvailable = embeddingProvider === "mock" || hasOpenAI;
+  const retriever: "hybrid" | "lexical" =
+    retrieverRequested === "lexical"
+      ? "lexical"
+      : retrieverRequested === "hybrid"
+        ? "hybrid"
+        : embeddingsAvailable
+          ? "hybrid"
+          : "lexical";
+
   return {
     port: parseInt(process.env.PORT || "8787", 10),
     provider,
@@ -28,6 +71,11 @@ export function loadConfig(): Config {
     anthropicApiKey: process.env.ANTHROPIC_API_KEY,
     retrieveTopK: parseInt(process.env.RETRIEVE_TOP_K || "6", 10),
     defaultMode: (process.env.DEFAULT_MODE as AnswerMode) || "full",
+    embeddingProvider,
+    embeddingModel: process.env.EMBEDDING_MODEL || "text-embedding-3-small",
+    embeddingDims,
+    openaiApiKey,
+    retriever,
   };
 }
 

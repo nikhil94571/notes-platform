@@ -11,6 +11,10 @@ import { loadConfig } from "../config.js";
 import { VaultStore } from "../vault-store.js";
 import { buildFile, previewSplit } from "../ingest/chunker.js";
 import { retrieve } from "../retrieve/retriever.js";
+import { createEmbeddingProvider } from "../retrieve/embeddings.js";
+import { VectorStore } from "../retrieve/vector-store.js";
+import { embedVault } from "../retrieve/vectorize.js";
+import { hybridRetrieve } from "../retrieve/hybrid.js";
 import { createAnswerProvider } from "../answer/engine.js";
 import type {
   IngestRequest,
@@ -30,6 +34,16 @@ const provider = createAnswerProvider({
   apiKey: cfg.anthropicApiKey,
   model: cfg.model,
 });
+
+// Vector-retrieval layer: an embedding provider + persisted vector store.
+// Used for hybrid retrieval; the store is embedded at boot and on ingest.
+const embeddingProvider = createEmbeddingProvider({
+  provider: cfg.embeddingProvider,
+  apiKey: cfg.openaiApiKey,
+  model: cfg.embeddingModel,
+  dims: cfg.embeddingDims ?? undefined,
+});
+const vectorStore = new VectorStore(join(process.cwd(), "data", "embeddings.json"));
 
 const app = express();
 app.use(cors());
@@ -63,7 +77,7 @@ app.post(
 // Ingest one or more markdown files into the vault.
 app.post(
   "/api/ingest",
-  wrap((req, res) => {
+  wrap(async (req, res) => {
     const body = req.body as IngestRequest;
     if (!Array.isArray(body?.files) || body.files.length === 0)
       return res.status(400).json({ error: "files[] required" });
@@ -77,6 +91,14 @@ app.post(
       }),
     );
     store.add(built);
+    // Embed the freshly-built files into the vector store (best-effort: a
+    // failure here must not fail the ingest — hybrid falls back to lexical).
+    try {
+      const { embedded, cached } = await embedVault(built, embeddingProvider, vectorStore);
+      console.log(`ingest: embedded ${embedded} section(s), ${cached} cached (${embeddingProvider.name})`);
+    } catch (e) {
+      console.warn(`ingest: embedding failed, lexical-only until re-embedded: ${e instanceof Error ? e.message : e}`);
+    }
     const out: IngestResponse = { files: built };
     res.json(out);
   }),
@@ -112,17 +134,40 @@ app.post(
     if (files.length === 0) return res.status(400).json({ error: "vault is empty — ingest notes first" });
 
     const mode: AnswerMode = body.mode === "notesOnly" ? "notesOnly" : "full";
-    const retrieved = retrieve(body.question, files, { topK: cfg.retrieveTopK });
+    const retrieved =
+      cfg.retriever === "hybrid"
+        ? await hybridRetrieve(body.question, files, {
+            topK: cfg.retrieveTopK,
+            store: vectorStore,
+            embeddingProvider,
+          })
+        : retrieve(body.question, files, { topK: cfg.retrieveTopK });
     const result: ChatResponse = await provider.answer({ question: body.question, retrieved, mode });
     res.json(result);
   }),
 );
 
+// Embed the persisted vault at boot so hybrid retrieval works on the first
+// query. Best-effort: a failure (e.g. no key) leaves the store empty and
+// hybrid degrades to lexical-only.
+async function embedOnStartup(): Promise<void> {
+  const files = store.list();
+  if (cfg.retriever !== "hybrid" || files.length === 0) return;
+  try {
+    const { embedded, cached } = await embedVault(files, embeddingProvider, vectorStore);
+    console.log(`  embeddings: ${embedded} embedded, ${cached} cached (${embeddingProvider.name}, ${embeddingProvider.dims}d)`);
+  } catch (e) {
+    console.warn(`  embeddings: startup embedding failed — lexical-only until re-embedded: ${e instanceof Error ? e.message : e}`);
+  }
+}
+
 const server = app.listen(cfg.port, () => {
   const real = provider.name === "anthropic";
   console.log(`\nnotes-platform backend on http://localhost:${cfg.port}`);
   console.log(`  provider=${provider.name}${real ? "" : "  ⚠️  MOCK (deterministic, no real answers — set ANTHROPIC_API_KEY)"}`);
-  console.log(`  model=${cfg.model}  vault=${store.list().length} files\n`);
+  console.log(`  model=${cfg.model}  vault=${store.list().length} files`);
+  console.log(`  retriever=${cfg.retriever}  embeddingProvider=${embeddingProvider.name}`);
+  void embedOnStartup();
 });
 
 // Fail loudly instead of silently leaving a stale server in charge of the port.

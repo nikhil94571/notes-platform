@@ -16,10 +16,15 @@ import { loadConfig } from "./config.js";
 import { VaultStore } from "./vault-store.js";
 import { buildFile, deriveName, detectWeek } from "./ingest/chunker.js";
 import { retrieve } from "./retrieve/retriever.js";
+import { createEmbeddingProvider } from "./retrieve/embeddings.js";
+import { VectorStore } from "./retrieve/vector-store.js";
+import { embedVault } from "./retrieve/vectorize.js";
+import { hybridRetrieve } from "./retrieve/hybrid.js";
 import { createAnswerProvider } from "./answer/engine.js";
-import type { AnswerMode } from "./types.js";
+import type { AnswerMode, RetrievedSection } from "./types.js";
 
 const VAULT_PATH = join(process.cwd(), "data", "vault.json");
+const EMBEDDINGS_PATH = join(process.cwd(), "data", "embeddings.json");
 const HPS310_DIR = "/Users/nikhil/GitHub/nikhil_brain/Uni/Year 3/HPS310 Biological Psych";
 
 function collectMarkdown(paths: string[]): string[] {
@@ -68,6 +73,28 @@ function list(store: VaultStore): void {
   }
 }
 
+/** Build an embedding provider from config (or the mock when --mock is set). */
+function buildEmbeddingProvider(cfg: ReturnType<typeof loadConfig>, mock: boolean) {
+  return createEmbeddingProvider({
+    provider: mock ? "mock" : cfg.embeddingProvider,
+    apiKey: cfg.openaiApiKey,
+    model: cfg.embeddingModel,
+    dims: cfg.embeddingDims ?? undefined,
+  });
+}
+
+async function embedCmd(store: VaultStore, flags: Record<string, string | boolean>): Promise<void> {
+  const cfg = loadConfig();
+  const files = store.list();
+  if (files.length === 0) return console.log("Vault is empty. Run `ingest` first.");
+  const provider = buildEmbeddingProvider(cfg, !!flags["mock"]);
+  const vectorStore = new VectorStore(EMBEDDINGS_PATH);
+  console.log(`Embedding ${files.reduce((n, f) => n + f.sections.length, 0)} sections via ${provider.name} (${provider.dims}d)…`);
+  const t0 = Date.now();
+  const { embedded, cached } = await embedVault(files, provider, vectorStore);
+  console.log(`Done in ${Date.now() - t0}ms: ${embedded} embedded, ${cached} cached. Store now holds ${vectorStore.size} vectors → ${EMBEDDINGS_PATH}`);
+}
+
 async function ask(store: VaultStore, question: string, flags: Record<string, string | boolean>): Promise<void> {
   const cfg = loadConfig();
   const mode: AnswerMode = flags["notes-only"] ? "notesOnly" : "full";
@@ -81,9 +108,22 @@ async function ask(store: VaultStore, question: string, flags: Record<string, st
   const files = store.list();
   if (files.length === 0) return console.log("Vault is empty. Run `ingest` first.");
 
+  // Hybrid (lexical+vector) by default when available; --lexical forces lexical.
+  const useHybrid = !flags["lexical"] && cfg.retriever === "hybrid";
+
   const t0 = Date.now();
-  const retrieved = retrieve(question, files, { topK });
-  console.log(`\n\x1b[2mRetrieved ${retrieved.length} sections via ${provider.name === "mock" ? "lexical+mock" : "lexical"}:\x1b[0m`);
+  let retrieved: RetrievedSection[];
+  let mode_label: string;
+  if (useHybrid) {
+    const embedder = buildEmbeddingProvider(cfg, !!flags["mock"]);
+    const vectorStore = new VectorStore(EMBEDDINGS_PATH);
+    retrieved = await hybridRetrieve(question, files, { topK, store: vectorStore, embeddingProvider: embedder });
+    mode_label = vectorStore.size > 0 ? `hybrid (lexical+${embedder.name})` : "lexical (vector store empty — run `embed`)";
+  } else {
+    retrieved = retrieve(question, files, { topK });
+    mode_label = "lexical";
+  }
+  console.log(`\n\x1b[2mRetrieved ${retrieved.length} sections via ${mode_label}:\x1b[0m`);
   for (const r of retrieved) {
     const lbl = r.file.week != null && r.section.cloNum != null ? `W${r.file.week}·C${r.section.cloNum}` : r.section.label;
     console.log(`\x1b[2m   [${lbl}] ${r.section.title}  (score ${r.score.toFixed(2)})\x1b[0m`);
@@ -144,12 +184,18 @@ async function main(): Promise<void> {
     case "list":
       list(store);
       break;
+    case "embed":
+      await embedCmd(store, flags);
+      break;
     case "ask":
-      if (!positionals[0]) return console.error('Usage: ask "<question>" [--notes-only] [--mock] [--topk N]');
+      if (!positionals[0]) return console.error('Usage: ask "<question>" [--notes-only] [--lexical] [--mock] [--topk N]');
       await ask(store, positionals[0], flags);
       break;
     default:
-      console.log("Commands: ingest <paths...> | ingest-hps310 | list | ask \"<question>\" [--notes-only] [--mock] [--topk N]");
+      console.log(
+        "Commands: ingest <paths...> | ingest-hps310 | list | embed [--mock] | " +
+          'ask "<question>" [--notes-only] [--lexical] [--mock] [--topk N]',
+      );
   }
 }
 
