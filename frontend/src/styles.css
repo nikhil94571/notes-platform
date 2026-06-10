@@ -593,6 +593,10 @@ body.resizing .resizer-line::after { background: var(--accent); }
 /* Round only the outer ends of a contiguous run (set in the renderer). */
 .source-prose .md-hl-block.hl-active.run-top { border-top-left-radius: 5px; border-top-right-radius: 5px; }
 .source-prose .md-hl-block.hl-active.run-bottom { border-bottom-left-radius: 5px; border-bottom-right-radius: 5px; }
+/* A highlighted list item must stay a list-item (display:block drops its
+   bullet) and the fill should wrap AROUND the bullet — extend left past the
+   marker rather than replacing it with the accent bar. */
+.source-prose li.md-hl-block { display: list-item; margin-left: -1.55em; padding-left: 1.55em; }
 
 /* Per-message estimated cost, shown subtly next to the source count. */
 .answer-foot .msg-cost { color: var(--ink-faint); }

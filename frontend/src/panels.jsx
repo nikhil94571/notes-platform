@@ -156,12 +156,26 @@ const SLOT_RE = /␞(\d+)␞/g;
 function buildAnswerMd(sentences, count) {
   let md = "";
   for (let i = 0; i < count; i++) {
-    const t = (sentences[i] && sentences[i].text) || "";
+    const s = sentences[i] || {};
+    const t = s.text || "";
     const core = t.replace(/\s+$/, "");
     const trail = t.slice(core.length);
-    // Marker sits at the end of the sentence's visible text (before any blank
-    // line) so its chip stays attached to the cited clause.
-    md += core + "␞" + i + "␞" + trail;
+    const marker = "␞" + i + "␞";
+    // A pure inference/gk block (no citation) can span several sentences and even
+    // a heading — everything until the next citation. The flagged claim is the
+    // block's OPENING sentence, so put the chip right after it, not at the block's
+    // tail (which would land it after a later paragraph's first sentence).
+    const flaggedOnly = s.ungrounded && !(s.citations && s.citations.length);
+    if (flaggedOnly) {
+      const m = core.match(/[.!?](?=\s)/); // first sentence end inside the block
+      if (m && m.index + 1 < core.length) {
+        const cut = m.index + 1;
+        md += core.slice(0, cut) + marker + core.slice(cut) + trail;
+        continue;
+      }
+    }
+    // Cited (or single-sentence) blocks: marker at the end, attached to the clause.
+    md += core + marker + trail;
   }
   return md;
 }
