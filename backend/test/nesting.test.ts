@@ -277,7 +277,7 @@ describe("unlabelled headings", () => {
     const photo = file.sections.find((s) => s.title === "Photosynthesis")!;
     expect(photo.cloNum).toBeNull();
     expect(photo.label.length).toBeGreaterThan(0); // index fallback label
-    expect(photo.label).toMatch(/^C\d+$/);
+    expect(photo.label).toMatch(/^§\d+$/); // positional marker, not a CLO
 
     // The nav node for an unlabelled heading falls back to its title as label.
     const photoNav = flattenNav(file.nav).find((n) => n.title === "Photosynthesis")!;

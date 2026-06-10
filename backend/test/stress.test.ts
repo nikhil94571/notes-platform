@@ -79,7 +79,7 @@ describe("buildFile — no headings (wall of text)", () => {
 
     const only = file.sections[0]!;
     expect(only.cloNum).toBeNull();
-    expect(only.label).toBe("C1");
+    expect(only.label).toBe("§1");
     expect(only.title).toBe("Flat note");
     expect(only.md.length).toBeGreaterThan(0);
   });
@@ -152,7 +152,7 @@ describe("parseSectionTitle / buildFile — plural CLO range", () => {
 });
 
 // ---------------------------------------------------------------
-// Headings but no CLO label → split by H2, cloNum null, C1/C2.
+// Headings but no CLO label → split by H2, cloNum null, §1/§2.
 // ---------------------------------------------------------------
 describe("buildFile — headings without CLO labels", () => {
   const md = [
@@ -173,11 +173,11 @@ describe("buildFile — headings without CLO labels", () => {
 
     const [a, b] = file.sections;
     expect(a!.cloNum).toBeNull();
-    expect(a!.label).toBe("C1");
+    expect(a!.label).toBe("§1");
     expect(a!.title).toBe("Photosynthesis");
 
     expect(b!.cloNum).toBeNull();
-    expect(b!.label).toBe("C2");
+    expect(b!.label).toBe("§2");
     expect(b!.title).toBe("Respiration");
   });
 });

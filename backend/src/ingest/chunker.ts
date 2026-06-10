@@ -84,7 +84,10 @@ function buildTree(
         id: sectionId,
         fileId,
         cloNum: node.cloNum,
-        label: node.cloNum !== null ? `C${node.cloNum}` : `C${sections.length + 1}`,
+        // CLO number when the heading was "CLO N"; otherwise a POSITIONAL
+        // marker "§<n>" — deliberately not "C<n>", so an index-based label can't
+        // be mistaken for a real CLO number.
+        label: node.cloNum !== null ? `C${node.cloNum}` : `§${sections.length + 1}`,
         title: node.title,
         level: node.level,
         md: node.body,
@@ -119,7 +122,7 @@ export function buildFile(input: BuildFileInput): VaultFile {
       id: `${fileId}-s0`,
       fileId,
       cloNum: null,
-      label: "C1",
+      label: "§1",
       title: name,
       level: 0,
       md: (preMd || md).trim(),
