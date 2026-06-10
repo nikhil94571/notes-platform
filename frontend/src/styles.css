@@ -578,17 +578,21 @@ body.resizing .resizer-line::after { background: var(--accent); }
   box-shadow: -3px 0 0 var(--accent), inset 0 0 0 1px rgba(53,104,89,0.18);
 }
 @keyframes pulseHl {
-  0% { box-shadow: -3px 0 0 var(--accent), 0 0 0 0 rgba(111,174,140,0.55); }
-  100% { box-shadow: -3px 0 0 var(--accent), 0 0 0 10px rgba(111,174,140,0); }
+  0% { box-shadow: inset 3px 0 0 var(--accent), 0 0 0 0 rgba(111,174,140,0.55); }
+  100% { box-shadow: inset 3px 0 0 var(--accent), 0 0 0 10px rgba(111,174,140,0); }
 }
-.source-prose .sent.pulse { animation: pulseHl .7s ease-out 1; }
+.source-prose .sent.pulse, .source-prose .md-hl-block.pulse { animation: pulseHl .7s ease-out 1; }
 
-/* Block-level cited-span highlight (range-based; wraps whole blocks). */
-.source-prose .md-hl-block {
-  display: block; border-radius: 5px; padding: 2px 8px; margin: 2px -8px;
-}
-.source-prose .md-hl-block.hl-active { box-shadow: -3px 0 0 var(--accent), inset 0 0 0 1px rgba(53,104,89,0.18); }
+/* Block/item-level cited-span highlight. FILLED (not outlined), and adjacent
+   highlighted blocks/items share one fill with no vertical gap — so a run of
+   cited bullets reads as ONE continuous block, while an isolated bit stays a
+   small filled strip. A left accent bar marks the cited region. */
+.source-prose .md-hl-block { display: block; padding: 3px 8px; margin: 0 -8px; }
+.source-prose .md-hl-block.hl-active { background: var(--hl-active); box-shadow: inset 3px 0 0 var(--accent); }
 .source-prose .md-hl-block > :last-child { margin-bottom: 0; }
+/* Round only the outer ends of a contiguous run (set in the renderer). */
+.source-prose .md-hl-block.hl-active.run-top { border-top-left-radius: 5px; border-top-right-radius: 5px; }
+.source-prose .md-hl-block.hl-active.run-bottom { border-bottom-left-radius: 5px; border-bottom-right-radius: 5px; }
 
 /* Per-message estimated cost, shown subtly next to the source count. */
 .answer-foot .msg-cost { color: var(--ink-faint); }
@@ -622,7 +626,7 @@ body.resizing .resizer-line::after { background: var(--accent); }
 .tip .tip-tag { font-family: var(--font-mono); font-size: 9.5px; letter-spacing: 0.08em; text-transform: uppercase; color: #9aa093; margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
 .tip .tip-label { font-family: var(--font-mono); font-weight: 600; text-transform: none; letter-spacing: 0; font-size: 9.5px; color: #1f2a22; background: #9fd3b4; border-radius: 4px; padding: 1px 5px; }
 .tip .tip-kind { color: #d9b27a; }
-.tip .tip-text { font-family: var(--font-read); font-size: 13px; line-height: 1.5; color: #f0f1ec; max-height: 200px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 80%, transparent); mask-image: linear-gradient(#000 80%, transparent); }
+.tip .tip-text { font-family: var(--font-read); font-size: 13px; line-height: 1.5; color: #f0f1ec; max-height: 300px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 calc(100% - 9px), transparent); mask-image: linear-gradient(#000 calc(100% - 9px), transparent); }
 /* markdown inside the (dark) tooltip — light, compact */
 .tip .tip-text .md-p { margin: 0 0 4px; }
 .tip .tip-text .md-p:last-child { margin-bottom: 0; }

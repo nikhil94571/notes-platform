@@ -59,9 +59,13 @@ function parseList(lines, start, lineStart) {
   const base = indentOf(lines[start]);
   const ordered = /\d/.test(lines[start].match(LIST_RE)[2]);
   const items = []; let i = start;
-  // char offset at a line index (clamped) — for per-item source ranges so the
-  // SourcePanel can highlight only the cited bullet, not the whole list.
-  const charAt = (k) => (lineStart && lineStart[k] != null ? lineStart[k] : 0);
+  // char offset at a line index — for per-item source ranges so the SourcePanel
+  // can highlight only the cited bullet. For an index past the last line (an item
+  // that runs to the END of the section) return the end of the source, NOT 0 —
+  // else the item's _end collapses to 0 and the overlap test (`_end > rangeStart`)
+  // wrongly fails, so a citation ending the section never highlights.
+  const srcEnd = lines.reduce((a, l) => a + l.length + 1, 0);
+  const charAt = (k) => (lineStart && lineStart[k] != null ? lineStart[k] : srcEnd);
   while (i < lines.length) {
     const l = lines[i];
     if (/^\s*$/.test(l)) {
@@ -254,15 +258,24 @@ const overlaps = (s, e, rs, re) => s != null && e != null && s < re && e > rs;
 
 // A list rendered with per-ITEM highlighting: only the bullets whose source
 // range overlaps the cited span get highlighted (not the whole list block).
+// run-top/run-bottom round only the OUTER ends of a contiguous run of
+// highlighted siblings, so a run reads as one block while the middle stays flat.
+function runCls(isFirstOfRun, isLastOfRun) {
+  return (isFirstOfRun ? " run-top" : "") + (isLastOfRun ? " run-bottom" : "");
+}
+
 function MDListHl({ block, rs, re, setRef }) {
   const Tag = block.ordered ? "ol" : "ul";
+  const items = block.items;
+  const hit = (it) => it && overlaps(it._start, it._end, rs, re);
   return (
     <Tag className="md-list">
-      {block.items.map((it, i) => {
+      {items.map((it, i) => {
         const inner = <>{renderInline(it.text)}{it.children && <MDListHl block={it.children} rs={rs} re={re} setRef={setRef} />}</>;
-        if (!overlaps(it._start, it._end, rs, re)) return <li key={i}>{inner}</li>;
+        if (!hit(it)) return <li key={i}>{inner}</li>;
         return (
-          <li key={i} className="md-hl-block hl-active" ref={(el) => { if (el && setRef) setRef(el); }}>
+          <li key={i} className={"md-hl-block hl-active" + runCls(!hit(items[i - 1]), !hit(items[i + 1]))}
+            ref={(el) => { if (el && setRef) setRef(el); }}>
             {inner}
           </li>
         );
@@ -277,13 +290,16 @@ export function Markdown({ blocks, hl }) {
   const range = hl && hl.ranges ? hl.ranges[hl.active] : null;
   if (!range) return <>{(blocks || []).map((b, i) => <MDBlock key={i} b={b} hl={hl} />)}</>;
   const [rs, re] = range;
+  const bs = blocks || [];
+  const hit = (b) => b && b.type !== "list" && overlaps(b._start, b._end, rs, re);
   return (
     <>
-      {(blocks || []).map((b, i) => {
+      {bs.map((b, i) => {
         if (b.type === "list") return <MDListHl key={i} block={b} rs={rs} re={re} setRef={hl.setRef} />;
         if (overlaps(b._start, b._end, rs, re)) {
           return (
-            <div key={i} className="sent md-hl-block hl-active" ref={(el) => { if (el && hl.setRef) hl.setRef(el); }}>
+            <div key={i} className={"sent md-hl-block hl-active" + runCls(!hit(bs[i - 1]), !hit(bs[i + 1]))}
+              ref={(el) => { if (el && hl.setRef) hl.setRef(el); }}>
               <MDBlock b={b} />
             </div>
           );

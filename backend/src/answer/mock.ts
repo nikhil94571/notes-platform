@@ -17,10 +17,13 @@ import type {
  *  exist, else the section's own label. Shared with the real provider. */
 export function sectionLabel(r: RetrievedSection): string {
   const { file, section } = r;
-  if (file.week !== null && section.cloNum !== null) {
-    return `W${file.week}·C${section.cloNum}`;
-  }
-  return section.label;
+  // Week prefix when present; CLO number when present, else the section's own
+  // label (an index-based "C<n>" or its title). Either part may be missing:
+  //   week + CLO -> "W4·C14"   CLO only -> "C14"
+  //   week only  -> "W4·C3"    neither  -> "C3" (the section label)
+  const wk = file.week !== null ? `W${file.week}` : "";
+  const sec = section.cloNum !== null ? `C${section.cloNum}` : section.label;
+  return wk && sec ? `${wk}·${sec}` : wk || sec;
 }
 
 /** Split a markdown body into sentences (on . ? !), keeping non-empty trims.

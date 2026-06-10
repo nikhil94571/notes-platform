@@ -218,7 +218,12 @@ const SYSTEM_PROMPT =
   "- Do NOT flag a term or concept as 'gk' if it appears anywhere in the SOURCE " +
   "NOTES — finding it there makes it grounded.\n" +
   "- Definitions and mechanism descriptions drawn from the notes are grounded. When " +
-  "unsure, do NOT flag.\n\n" +
+  "unsure, do NOT flag.\n" +
+  "- Each note may be shown only in part (long notes are truncated). Do NOT assert a " +
+  "term is absent from the notes on a partial view: if a named concept plausibly " +
+  "belongs to a topic the notes clearly cover (e.g. a named clinical sign within a " +
+  "brain region the notes describe), treat it as grounded, not 'gk'. Reserve 'gk' for " +
+  "facts that clearly belong to a DIFFERENT topic than anything in the notes.\n\n" +
   "Return ONLY the inference/gk sentences (omit every grounded one); for each give a " +
   "one-clause explanation of what goes beyond the notes.";
 
@@ -285,7 +290,7 @@ function buildView(
       ? "(no source notes provided)"
       : sources
           .map((n) => {
-            const md = singleLine(n.md).slice(0, 1600);
+            const md = singleLine(n.md).slice(0, 4000);
             return `[${n.label}] ${singleLine(n.title)}: ${md}`;
           })
           .join("\n");
