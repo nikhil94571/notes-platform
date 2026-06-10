@@ -71,11 +71,12 @@ export async function removeFile(id) {
 }
 
 /** POST /api/chat -> AnswerResult */
-export async function chat({ question, fileIds, mode, review }) {
+export async function chat({ question, fileIds, mode, review, history }) {
   const payload = { question };
   if (fileIds && fileIds.length) payload.fileIds = fileIds;
   if (mode) payload.mode = mode;
   if (review) payload.review = true;
+  if (history && history.length) payload.history = history;
   return request("/api/chat", {
     method: "POST",
     headers: JSON_HEADERS,

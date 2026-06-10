@@ -7,6 +7,7 @@ import { Markdown, renderInline, parseBlocks } from "./md.jsx";
 import { Chip, ConfidenceBadge, ConfidenceDetail, Switch } from "./ui.jsx";
 import { ungroundedExplainer } from "./data.jsx";
 import { chat as chatApi } from "./api.js";
+import { useConversations, relativeTime } from "./conversations.js";
 
 // Render the file's nav tree as the document: a heading for EVERY node (folders
 // included) at its own heading level, plus the body for nodes that carry a
@@ -420,7 +421,8 @@ function ProviderBadge({ info }) {
 }
 
 export function ChatPanel({ onOpenCite, selectedKey, onClose, hasSource, providerInfo, style }) {
-  const [thread, setThread] = useState([]); // start empty — no hardcoded mock Q&A
+  const { thread, setThread, conversations, activeId, newConversation, switchTo, rename, remove } = useConversations();
+  const [convoOpen, setConvoOpen] = useState(false);
   const [phase, setPhase] = useState("idle"); // idle | retrieving | thinking
   const [input, setInput] = useState("");
   const [notesOnly, setNotesOnly] = useState(false);
@@ -453,12 +455,26 @@ export function ChatPanel({ onOpenCite, selectedKey, onClose, hasSource, provide
     setError(null);
     setRetrieved([]);
     setInput("");
+
+    // Build conversation history from the CURRENT thread (before appending the
+    // new user message): pair each user msg with the following tutor msg, skip
+    // any streaming/incomplete tutor reply, keep the last 6 pairs.
+    const history = [];
+    for (let i = 0; i < thread.length - 1; i++) {
+      const u = thread[i];
+      const a = thread[i + 1];
+      if (u.role === "user" && a.role === "tutor" && !a._streaming && Array.isArray(a.sentences)) {
+        history.push({ question: u.text, answer: a.sentences.map(s => s.text).join("") });
+      }
+    }
+    const recentHistory = history.slice(-6);
+
     setThread(t => [...t, { role: "user", text: text.trim() }]);
     setPhase("retrieving");
     scrollDown();
 
     try {
-      const result = await chatApi({ question: text.trim(), mode, review });
+      const result = await chatApi({ question: text.trim(), mode, review, history: recentHistory });
       // surface retrieved list for the "found N notes" UI, then a brief
       // "composing"/"reviewing" beat before revealing the answer (mirrors the prototype).
       setRetrieved(result.retrieved || []);
@@ -506,6 +522,44 @@ export function ChatPanel({ onOpenCite, selectedKey, onClose, hasSource, provide
           <span className="ph-sub">grounded in your notes</span>
         </div>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center" }}>
+          <div className="convo-control">
+            <button className="convo-new" onClick={() => { newConversation(); setConvoOpen(false); }} title="Start a new conversation">
+              <Icon name="plus" /> New
+            </button>
+            <button className={"icon-btn" + (convoOpen ? " active" : "")} onClick={() => setConvoOpen(v => !v)}
+              title="Saved conversations" aria-haspopup="true" aria-expanded={convoOpen}>
+              <Icon name="layers" />
+            </button>
+            {convoOpen && (
+              <>
+                <div className="convo-scrim" onClick={() => setConvoOpen(false)} />
+                <div className="convo-menu" role="menu" aria-label="Saved conversations">
+                  <div className="convo-menu-head">Conversations</div>
+                  <div className="convo-list">
+                    {conversations.map(c => (
+                      <div key={c.id} className={"convo-row" + (c.id === activeId ? " active" : "")}
+                        onClick={() => { switchTo(c.id); setConvoOpen(false); }} role="menuitem">
+                        <div className="convo-row-main">
+                          <span className="convo-title">{c.title || "New conversation"}</span>
+                          <span className="convo-time">{relativeTime(c.updatedAt)}</span>
+                        </div>
+                        <div className="convo-row-acts">
+                          <button className="convo-act" title="Rename"
+                            onClick={(e) => { e.stopPropagation(); const t = window.prompt("Rename conversation", c.title || ""); if (t != null) rename(c.id, t); }}>
+                            <Icon name="edit" />
+                          </button>
+                          <button className="convo-act danger" title="Delete"
+                            onClick={(e) => { e.stopPropagation(); if (window.confirm("Delete this conversation?")) remove(c.id); }}>
+                            <Icon name="close" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
           <ProviderBadge info={providerInfo} />
           <button className="icon-btn" onClick={onClose} title="Hide tutor"><Icon name="close" /></button>
         </div>
