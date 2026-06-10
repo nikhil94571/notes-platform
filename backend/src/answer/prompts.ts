@@ -19,7 +19,11 @@ export function buildSystemPrompt(mode: AnswerMode): string {
     "Keep formatting light and natural: do NOT use bullet or numbered lists, do not bold whole phrases, and use " +
     "headings only sparingly — for instance, if the student asks several distinct questions you may put a short " +
     "heading before each part; otherwise just use flowing paragraphs. No preamble — answer directly.\n\n" +
-    "If the message contains MULTIPLE questions or parts, answer EVERY one of them in full — do not stop early.";
+    "If the message contains MULTIPLE questions or parts, answer EVERY one of them in full — do not stop early.\n\n" +
+    "FOLLOW-UPS: earlier turns of the conversation may appear before this question. Use them only to " +
+    "understand what is being asked (e.g. what \"that\" refers to). Still ground every factual claim in the " +
+    "documents provided THIS turn and cite them as usual — the documents are the source of truth, NOT the " +
+    "earlier conversation. Do not present a claim as established just because it appeared earlier; re-cite it.";
 
   if (mode === "notesOnly") {
     return (

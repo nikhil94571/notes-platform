@@ -17,6 +17,7 @@ import { embedVault } from "../retrieve/vectorize.js";
 import { hybridRetrieve } from "../retrieve/hybrid.js";
 import { createReranker } from "../retrieve/rerank.js";
 import { createDecomposer, planRetrieve, type Decomposer } from "../retrieve/plan.js";
+import { createContextualizer } from "../answer/contextualize.js";
 import { createAnswerProvider } from "../answer/engine.js";
 import { createReviewer } from "../answer/review.js";
 import { createClassifier } from "../answer/classify.js";
@@ -88,6 +89,16 @@ const decomposer: Decomposer = cfg.decompose
       model: cfg.decomposeModel,
     })
   : { name: "off", decompose: async (q: string) => [q] };
+
+// Contextualizer: rewrites a referring follow-up ("explain that more") into a
+// standalone query for retrieval, using the conversation history. Mirrors the
+// answer provider (anthropic ⇒ Haiku, mock ⇒ deterministic). With no history it
+// returns the question unchanged, so single-shot questions are unaffected.
+const contextualizer = createContextualizer({
+  provider: cfg.decomposeProvider,
+  apiKey: cfg.anthropicApiKey,
+  model: cfg.decomposeModel,
+});
 
 const app = express();
 app.use(cors());
@@ -178,6 +189,17 @@ app.post(
     if (files.length === 0) return res.status(400).json({ error: "vault is empty — ingest notes first" });
 
     const mode: AnswerMode = body.mode === "notesOnly" ? "notesOnly" : "full";
+
+    // Conversation history (oldest→newest), validated + capped. Used to (a)
+    // resolve a referring follow-up into a standalone retrieval query, and (b)
+    // give the answer model conversational context.
+    const history = (Array.isArray(body.history) ? body.history : [])
+      .filter((t) => t && typeof t.question === "string" && typeof t.answer === "string")
+      .slice(-6);
+    // A follow-up ("explain that more") only retrieves well once resolved against
+    // the history; no-op when there's no history.
+    const retrievalQuery = await contextualizer.contextualize(body.question, history);
+
     // Retrieve a WIDER pool when reranking, else just the answer's top-K.
     const poolSize = cfg.rerank ? cfg.rerankCandidates : cfg.retrieveTopK;
     // retrievePool closes over the configured hybrid/lexical choice + pool size,
@@ -189,7 +211,7 @@ app.post(
     // planRetrieve runs the single path for normal questions (IDENTICAL to
     // before) and the multi path for detected multi-part prompts: decompose →
     // retrieve+rerank per subquery → union.
-    const retrieved = await planRetrieve(body.question, files, {
+    const retrieved = await planRetrieve(retrievalQuery, files, {
       retrievePool,
       reranker,
       decomposer,
@@ -199,7 +221,7 @@ app.post(
       multiPerQuery: cfg.multiPerQuery,
       multiMaxTotal: cfg.multiMaxTotal,
     });
-    let result: ChatResponse = await provider.answer({ question: body.question, retrieved, mode });
+    let result: ChatResponse = await provider.answer({ question: body.question, retrieved, mode, history });
     // Inference-classification pass: recalibrate blanket-flagged uncited
     // sentences + recompute confidence BEFORE the optional review, so review
     // runs over the calibrated answer.
@@ -249,6 +271,7 @@ const server = app.listen(cfg.port, () => {
   console.log(
     `  decompose=${cfg.decompose ? `on (${decomposer.name}, ${cfg.decomposeModel}, ${cfg.multiPerQuery}/q→${cfg.multiMaxTotal})` : "off"}`,
   );
+  console.log(`  memory=on (contextualizer=${contextualizer.name}; history passed to answers)`);
   void embedOnStartup();
 });
 

@@ -35,6 +35,15 @@ export class AnthropicProvider implements AnswerProvider {
   async answer(req: AnswerRequest): Promise<AnswerResult> {
     const { retrieved, question, mode } = req;
 
+    // Conversation history → prior plain-text turns (oldest→newest). Documents
+    // are attached ONLY to the current user turn, so char_location document_index
+    // still maps cleanly onto `retrieved`. Cap turns + answer length to bound
+    // input tokens.
+    const priorTurns = (req.history ?? []).slice(-4).flatMap((t) => [
+      { role: "user" as const, content: t.question },
+      { role: "assistant" as const, content: t.answer.slice(0, 1200) },
+    ]);
+
     // Document blocks: position in this array IS the document_index the API
     // reports back in char_location citations.
     const documents = retrieved.map((r) => ({
@@ -59,6 +68,7 @@ export class AnthropicProvider implements AnswerProvider {
       thinking: { type: "adaptive" } as unknown as Anthropic.ThinkingConfigParam,
       system: buildSystemPrompt(mode),
       messages: [
+        ...priorTurns,
         {
           role: "user",
           content: [...documents, { type: "text", text: question }],

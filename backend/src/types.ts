@@ -198,10 +198,20 @@ export interface AnswerUsage {
 // Answer provider interface — the seam between mock and real Claude.
 // ---------------------------------------------------------------
 
+/** One prior exchange in a conversation — the user's question and the tutor's
+ *  answer as plain text. Sent with follow-ups so the tutor has context and so a
+ *  referring follow-up ("explain that more") can be resolved for retrieval. */
+export interface ChatTurn {
+  question: string;
+  answer: string;
+}
+
 export interface AnswerRequest {
   question: string;
   retrieved: RetrievedSection[];
   mode: AnswerMode;
+  /** Recent prior turns (oldest→newest) for conversational context. */
+  history?: ChatTurn[];
 }
 
 export interface AnswerProvider {
@@ -252,6 +262,9 @@ export interface ChatRequest {
   mode?: AnswerMode;
   /** When true, run a strict verification pass over the answer. */
   review?: boolean;
+  /** Recent prior turns (oldest→newest) for conversational memory. The client
+   *  caps how many it sends; the server also trims defensively. */
+  history?: ChatTurn[];
 }
 
 export type ChatResponse = AnswerResult;

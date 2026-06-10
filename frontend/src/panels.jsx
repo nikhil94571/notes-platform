@@ -606,8 +606,14 @@ export function SourcePanel({ cite, inferCite, getClo, onClose, onOpenInReader, 
   const cites = isNote && cite.quotes ? cite.quotes : [];
   // one [start,end] range per citation → one nav step each
   const ranges = cites.map(q => [q.startChar, q.endChar]);
+  // The clicked citation is quotes[0] (openCite puts it first); the active span
+  // is ranges[navIdx]. Track both so re-clicking a DIFFERENT citation in the
+  // SAME section (sectionId + count unchanged) still resets + re-centers.
+  const clickedStart = cites[0] ? cites[0].startChar : null;
+  const activeStart = ranges[navIdx] ? ranges[navIdx][0] : null;
+  const activeEnd = ranges[navIdx] ? ranges[navIdx][1] : null;
 
-  useEffect(() => { setNavIdx(0); }, [cite && cite.sectionId, cites.length]);
+  useEffect(() => { setNavIdx(0); }, [cite && cite.sectionId, cites.length, clickedStart]);
   useEffect(() => {
     if (!mobileSheet) { setSheetIn(false); return; }
     const t = setTimeout(() => setSheetIn(true), 20);
@@ -633,7 +639,7 @@ export function SourcePanel({ cite, inferCite, getClo, onClose, onOpenInReader, 
     const mid = container.scrollTop + (top + bottom) / 2 - cTop;
     container.scrollTo({ top: Math.max(0, mid - container.clientHeight / 2), behavior: "smooth" });
     els.forEach((el) => { el.classList.remove("pulse"); void el.offsetWidth; el.classList.add("pulse"); });
-  }, [cite && cite.sectionId, navIdx, found]);
+  }, [cite && cite.sectionId, activeStart, activeEnd, found]);
 
   if (!found || !clo) {
     const inf = inferCite;
