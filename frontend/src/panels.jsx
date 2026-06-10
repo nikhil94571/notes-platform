@@ -83,10 +83,10 @@ export function NotesReader({ file, activeCloId, scrollTick, onActiveClo, editin
           {file.week != null && <span className="wk">· Week {file.week}</span>}
         </div>
         <button className="tbtn" onClick={onOpenStyle} title="Markdown styles">
-          <Icon name="type" /> Style
+          <Icon name="type" /> <span className="tbtn-label">Style</span>
         </button>
         <button className={"tbtn" + (editing ? " active" : "")} onClick={onToggleEdit} title="Toggle edit mode">
-          <Icon name="edit" /> {editing ? "Done" : "Edit"}
+          <Icon name="edit" /> <span className="tbtn-label">{editing ? "Done" : "Edit"}</span>
         </button>
         {!isMobile && (
           <button className="icon-btn" onClick={onCollapse} title="Hide notes (focus the tutor)" aria-label="Hide notes">
